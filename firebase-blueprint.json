@@ -1,0 +1,164 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Player progression, currencies, equipped cosmetics, stats, and daily mission progress.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "displayName": { "type": "string", "description": "Public in-game handle (2..24 chars)." },
+        "bucks": { "type": "integer", "description": "Mall Bucks soft currency." },
+        "gems": { "type": "integer", "description": "Hype Gems premium-feel currency." },
+        "rp": { "type": "integer", "description": "Season Rank Points." },
+        "rankTier": {
+          "type": "string",
+          "enum": ["BRONZE", "SILVER", "GOLD", "PLATINUM", "DIAMOND", "MYTHIC"]
+        },
+        "wins": { "type": "integer" },
+        "matchesPlayed": { "type": "integer" },
+        "cleanSwaps": { "type": "integer" },
+        "jailbreaks": { "type": "integer" },
+        "correctArrests": { "type": "integer" },
+        "equippedHat": { "type": "string" },
+        "equippedOutfit": { "type": "string" },
+        "equippedSegway": { "type": "string" },
+        "equippedBrush": { "type": "string" },
+        "equippedArrestFx": { "type": "string" },
+        "unlockedItems": { "type": "array", "description": "Unlocked cosmetic item IDs (max 60)." },
+        "missionDay": { "type": "string", "description": "YYYY-MM-DD key for daily missions." },
+        "missionSwaps": { "type": "integer" },
+        "missionEscapes": { "type": "integer" },
+        "missionArrests": { "type": "integer" },
+        "claimedMissions": { "type": "array", "description": "IDs of claimed daily missions (max 10)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "displayName", "bucks", "gems", "rp", "rankTier", "wins", "matchesPlayed", "cleanSwaps", "jailbreaks", "correctArrests", "equippedHat", "equippedOutfit", "equippedSegway", "equippedBrush", "equippedArrestFx", "unlockedItems", "missionDay", "missionSwaps", "missionEscapes", "missionArrests", "claimedMissions", "createdAt", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public non-PII season rank snapshot for each player.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "rankTier": {
+          "type": "string",
+          "enum": ["BRONZE", "SILVER", "GOLD", "PLATINUM", "DIAMOND", "MYTHIC"]
+        },
+        "rp": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "cleanSwaps": { "type": "integer" },
+        "equippedHat": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["PUBLIC"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "rankTier", "rp", "wins", "cleanSwaps", "equippedHat", "visibility", "createdAt", "updatedAt"]
+    },
+    "GalleryEntry": {
+      "title": "GalleryEntry",
+      "description": "Finger-drawn bootleg forgery card shared for community voting.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "itemType": { "type": "string", "enum": ["SNEAKER", "HANDBAG", "WATCH"] },
+        "title": { "type": "string" },
+        "forgeryGrade": { "type": "string" },
+        "matchScore": { "type": "integer" },
+        "fakeImageBase64": { "type": "string" },
+        "funniestVotes": { "type": "integer" },
+        "cursedVotes": { "type": "integer" },
+        "masterVotes": { "type": "integer" },
+        "voterUids": { "type": "array" },
+        "visibility": { "type": "string", "enum": ["PUBLIC"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "itemType", "title", "forgeryGrade", "matchScore", "fakeImageBase64", "funniestVotes", "cursedVotes", "masterVotes", "voterUids", "visibility", "createdAt", "updatedAt"]
+    },
+    "MatchRoom": {
+      "title": "MatchRoom",
+      "description": "Online 4-letter room code lobby and match synchronization document.",
+      "type": "object",
+      "properties": {
+        "roomCode": { "type": "string" },
+        "hostUid": { "type": "string" },
+        "status": { "type": "string", "enum": ["LOBBY", "PLAYING", "RECAP"] },
+        "memberUids": { "type": "array" },
+        "strikes": { "type": "integer" },
+        "swappedCount": { "type": "integer" },
+        "activeEvent": { "type": "string", "enum": ["NONE", "FLASH_SALE", "SELFIE_WALL", "LOCKDOWN"] },
+        "winner": { "type": "string", "enum": ["NONE", "BOOTLEGGERS", "MALL_COPS"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomCode", "hostUid", "status", "memberUids", "strikes", "swappedCount", "activeEvent", "winner", "createdAt", "updatedAt"]
+    },
+    "RoomPlayer": {
+      "title": "RoomPlayer",
+      "description": "Player slot and live transform/state inside an online room.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "role": { "type": "string", "enum": ["RANDOM", "BOOTLEGGER", "MALL_COP"] },
+        "ready": { "type": "boolean" },
+        "playerState": { "type": "string", "enum": ["ROAMING", "BLENDING", "DRAWING", "JAILED", "ESCAPED"] },
+        "posX": { "type": "number" },
+        "posZ": { "type": "number" },
+        "yaw": { "type": "number" },
+        "equippedHat": { "type": "string" },
+        "lastCallout": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "memberUids", "role", "ready", "playerState", "posX", "posZ", "yaw", "equippedHat", "lastCallout", "createdAt", "updatedAt"]
+    },
+    "VaultCase": {
+      "title": "VaultCase",
+      "description": "Synchronized display pedestal state holding a real item or finger-drawn bootleg.",
+      "type": "object",
+      "properties": {
+        "vaultId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "itemType": { "type": "string", "enum": ["SNEAKER", "HANDBAG", "WATCH"] },
+        "vaultStatus": { "type": "string", "enum": ["REAL", "SWAPPED", "EXPOSED"] },
+        "thiefUid": { "type": "string" },
+        "forgeryGrade": { "type": "string" },
+        "fakeImageBase64": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["vaultId", "memberUids", "itemType", "vaultStatus", "thiefUid", "forgeryGrade", "fakeImageBase64", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user private progression and cosmetic inventory."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public non-PII season rank ladder entries."
+    },
+    "/gallery/{entryId}": {
+      "schema": { "$ref": "#/entities/GalleryEntry" },
+      "description": "Community finger-drawn fake gallery with vote counters."
+    },
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/MatchRoom" },
+      "description": "4-letter room code lobby and match coordination."
+    },
+    "/rooms/{roomCode}/players/{playerUid}": {
+      "schema": { "$ref": "#/entities/RoomPlayer" },
+      "description": "Players participating in a room match."
+    },
+    "/rooms/{roomCode}/vaults/{vaultId}": {
+      "schema": { "$ref": "#/entities/VaultCase" },
+      "description": "Shared display case states and bootleg textures inside a room."
+    }
+  }
+}

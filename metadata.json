@@ -1,0 +1,6 @@
+{
+  "name": "Bootleg Mall",
+  "description": "3D first-person sneaker expo social heist game with live finger-drawn bootleg swaps, crowd stampedes, jailbreaks, squad room codes, armory cosmetics, fake gallery voting, and season ranks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

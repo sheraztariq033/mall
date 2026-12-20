@@ -1,0 +1,394 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 4 && code.matches('^[A-Z0-9]{4}$');
+    }
+    function isValidRank(tier) {
+      return tier in ['BRONZE', 'SILVER', 'GOLD', 'PLATINUM', 'DIAMOND', 'MYTHIC'];
+    }
+    function isValidItemType(t) {
+      return t in ['SNEAKER', 'HANDBAG', 'WATCH'];
+    }
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 24 &&
+             data.bucks is int && data.bucks >= 0 && data.bucks <= 10000000 &&
+             data.gems is int && data.gems >= 0 && data.gems <= 1000000 &&
+             data.rp is int && data.rp >= 0 && data.rp <= 100000 &&
+             isValidRank(data.rankTier) &&
+             data.wins is int && data.wins >= 0 &&
+             data.matchesPlayed is int && data.matchesPlayed >= 0 &&
+             data.cleanSwaps is int && data.cleanSwaps >= 0 &&
+             data.jailbreaks is int && data.jailbreaks >= 0 &&
+             data.correctArrests is int && data.correctArrests >= 0 &&
+             data.equippedHat is string && data.equippedHat.size() <= 40 &&
+             data.equippedOutfit is string && data.equippedOutfit.size() <= 40 &&
+             data.equippedSegway is string && data.equippedSegway.size() <= 40 &&
+             data.equippedBrush is string && data.equippedBrush.size() <= 40 &&
+             data.equippedArrestFx is string && data.equippedArrestFx.size() <= 40 &&
+             data.unlockedItems is list && data.unlockedItems.size() <= 60 &&
+             (data.unlockedItems.size() == 0 || data.unlockedItems[0] is string) &&
+             data.missionDay is string && data.missionDay.size() <= 12 &&
+             data.missionSwaps is int && data.missionSwaps >= 0 &&
+             data.missionEscapes is int && data.missionEscapes >= 0 &&
+             data.missionArrests is int && data.missionArrests >= 0 &&
+             data.claimedMissions is list && data.claimedMissions.size() <= 10 &&
+             (data.claimedMissions.size() == 0 || data.claimedMissions[0] is string) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 24 &&
+             isValidRank(data.rankTier) &&
+             data.rp is int && data.rp >= 0 && data.rp <= 100000 &&
+             data.wins is int && data.wins >= 0 &&
+             data.cleanSwaps is int && data.cleanSwaps >= 0 &&
+             data.equippedHat is string && data.equippedHat.size() <= 40 &&
+             data.visibility == 'PUBLIC' &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGalleryEntry(data) {
+      return data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 24 &&
+             isValidItemType(data.itemType) &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 48 &&
+             data.forgeryGrade is string && data.forgeryGrade.size() >= 2 && data.forgeryGrade.size() <= 32 &&
+             data.matchScore is int && data.matchScore >= 0 && data.matchScore <= 100 &&
+             data.fakeImageBase64 is string && data.fakeImageBase64.size() <= 200000 &&
+             data.funniestVotes is int && data.funniestVotes >= 0 &&
+             data.cursedVotes is int && data.cursedVotes >= 0 &&
+             data.masterVotes is int && data.masterVotes >= 0 &&
+             data.voterUids is list && data.voterUids.size() <= 200 &&
+             (data.voterUids.size() == 0 || data.voterUids[0] is string) &&
+             data.visibility == 'PUBLIC' &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMatchRoom(data) {
+      return data.roomCode is string && isValidRoomCode(data.roomCode) &&
+             data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+             data.status in ['LOBBY', 'PLAYING', 'RECAP'] &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 8 &&
+             data.memberUids[0] is string &&
+             data.strikes is int && data.strikes >= 0 && data.strikes <= 3 &&
+             data.swappedCount is int && data.swappedCount >= 0 && data.swappedCount <= 6 &&
+             data.activeEvent in ['NONE', 'FLASH_SALE', 'SELFIE_WALL', 'LOCKDOWN'] &&
+             data.winner in ['NONE', 'BOOTLEGGERS', 'MALL_COPS'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRoomPlayer(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 24 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 8 &&
+             data.memberUids[0] is string &&
+             data.role in ['RANDOM', 'BOOTLEGGER', 'MALL_COP'] &&
+             data.ready is bool &&
+             data.playerState in ['ROAMING', 'BLENDING', 'DRAWING', 'JAILED', 'ESCAPED'] &&
+             data.posX is number && data.posX >= -40 && data.posX <= 40 &&
+             data.posZ is number && data.posZ >= -40 && data.posZ <= 40 &&
+             data.yaw is number && data.yaw >= -1000 && data.yaw <= 1000 &&
+             data.equippedHat is string && data.equippedHat.size() <= 40 &&
+             data.lastCallout is string && data.lastCallout.size() <= 60 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVaultCase(data) {
+      return data.vaultId is string && isValidId(data.vaultId) &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 8 &&
+             data.memberUids[0] is string &&
+             isValidItemType(data.itemType) &&
+             data.vaultStatus in ['REAL', 'SWAPPED', 'EXPOSED'] &&
+             data.thiefUid is string && data.thiefUid.size() <= 128 &&
+             data.forgeryGrade is string && data.forgeryGrade.size() <= 32 &&
+             data.fakeImageBase64 is string && data.fakeImageBase64.size() <= 200000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // 1. User Profiles (strictly owner-isolated)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() && isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'bucks', 'gems', 'rp', 'rankTier',
+                         'wins', 'matchesPlayed', 'cleanSwaps', 'jailbreaks', 'correctArrests',
+                         'equippedHat', 'equippedOutfit', 'equippedSegway', 'equippedBrush', 'equippedArrestFx',
+                         'unlockedItems', 'missionDay', 'missionSwaps', 'missionEscapes', 'missionArrests',
+                         'claimedMissions', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'bucks', 'gems', 'rp', 'rankTier',
+                         'wins', 'matchesPlayed', 'cleanSwaps', 'jailbreaks', 'correctArrests',
+                         'equippedHat', 'equippedOutfit', 'equippedSegway', 'equippedBrush', 'equippedArrestFx',
+                         'unlockedItems', 'missionDay', 'missionSwaps', 'missionEscapes', 'missionArrests',
+                         'claimedMissions', 'createdAt', 'updatedAt'
+                       ]);
+
+      allow update: if isSignedIn() && isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'bucks', 'gems', 'rp', 'rankTier',
+                         'wins', 'matchesPlayed', 'cleanSwaps', 'jailbreaks', 'correctArrests',
+                         'equippedHat', 'equippedOutfit', 'equippedSegway', 'equippedBrush', 'equippedArrestFx',
+                         'unlockedItems', 'missionDay', 'missionSwaps', 'missionEscapes', 'missionArrests',
+                         'claimedMissions', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 2. Public Non-PII Season Rank Leaderboard
+    match /leaderboard/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && resource.data.visibility == 'PUBLIC';
+      allow list: if isSignedIn() && resource.data.visibility == 'PUBLIC';
+
+      allow create: if isSignedIn() && isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidLeaderboardEntry(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'rankTier', 'rp', 'wins', 'cleanSwaps',
+                         'equippedHat', 'visibility', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'rankTier', 'rp', 'wins', 'cleanSwaps',
+                         'equippedHat', 'visibility', 'createdAt', 'updatedAt'
+                       ]);
+
+      allow update: if isSignedIn() && isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidLeaderboardEntry(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'rankTier', 'rp', 'wins', 'cleanSwaps', 'equippedHat', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 3. Community Finger-Drawn Fake Gallery & Voting
+    match /gallery/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId) && resource.data.visibility == 'PUBLIC';
+      allow list: if isSignedIn() && resource.data.visibility == 'PUBLIC';
+
+      allow create: if isSignedIn() && isValidId(entryId) &&
+                       isValidGalleryEntry(incoming()) &&
+                       incoming().authorUid == request.auth.uid &&
+                       incoming().funniestVotes == 0 &&
+                       incoming().cursedVotes == 0 &&
+                       incoming().masterVotes == 0 &&
+                       incoming().voterUids.size() == 0 &&
+                       incoming().keys().hasAll([
+                         'authorUid', 'authorName', 'itemType', 'title', 'forgeryGrade', 'matchScore',
+                         'fakeImageBase64', 'funniestVotes', 'cursedVotes', 'masterVotes', 'voterUids',
+                         'visibility', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'authorUid', 'authorName', 'itemType', 'title', 'forgeryGrade', 'matchScore',
+                         'fakeImageBase64', 'funniestVotes', 'cursedVotes', 'masterVotes', 'voterUids',
+                         'visibility', 'createdAt', 'updatedAt'
+                       ]);
+
+      allow update: if isSignedIn() && isValidId(entryId) && isValidGalleryEntry(incoming()) && (
+        // Action: Author edits title
+        (existing().authorUid == request.auth.uid &&
+         incoming().authorUid == existing().authorUid &&
+         incoming().createdAt == existing().createdAt &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt'])) ||
+        // Action: Community single-vote increment
+        (!(request.auth.uid in existing().voterUids) &&
+         request.auth.uid in incoming().voterUids &&
+         incoming().voterUids.size() == existing().voterUids.size() + 1 &&
+         incoming().authorUid == existing().authorUid &&
+         incoming().createdAt == existing().createdAt &&
+         ((incoming().funniestVotes == existing().funniestVotes + 1 &&
+           incoming().cursedVotes == existing().cursedVotes &&
+           incoming().masterVotes == existing().masterVotes) ||
+          (incoming().cursedVotes == existing().cursedVotes + 1 &&
+           incoming().funniestVotes == existing().funniestVotes &&
+           incoming().masterVotes == existing().masterVotes) ||
+          (incoming().masterVotes == existing().masterVotes + 1 &&
+           incoming().funniestVotes == existing().funniestVotes &&
+           incoming().cursedVotes == existing().cursedVotes)) &&
+         incoming().diff(existing()).affectedKeys().hasOnly([
+           'funniestVotes', 'cursedVotes', 'masterVotes', 'voterUids', 'updatedAt'
+         ]))
+      );
+
+      allow delete: if isSignedIn() && isValidId(entryId) && existing().authorUid == request.auth.uid;
+    }
+
+    // 4. Online 4-Letter Match Rooms
+    match /rooms/{roomCode} {
+      allow get: if isSignedIn() && isValidRoomCode(roomCode);
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() && isValidRoomCode(roomCode) &&
+                       isValidMatchRoom(incoming()) &&
+                       incoming().roomCode == roomCode &&
+                       incoming().hostUid == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().status == 'LOBBY' &&
+                       incoming().strikes == 0 &&
+                       incoming().swappedCount == 0 &&
+                       incoming().winner == 'NONE' &&
+                       incoming().keys().hasAll([
+                         'roomCode', 'hostUid', 'status', 'memberUids', 'strikes',
+                         'swappedCount', 'activeEvent', 'winner', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'roomCode', 'hostUid', 'status', 'memberUids', 'strikes',
+                         'swappedCount', 'activeEvent', 'winner', 'createdAt', 'updatedAt'
+                       ]);
+
+      allow update: if isSignedIn() && isValidRoomCode(roomCode) && isValidMatchRoom(incoming()) &&
+                       incoming().roomCode == existing().roomCode &&
+                       incoming().createdAt == existing().createdAt && (
+        // Action: Join lobby room
+        (existing().status == 'LOBBY' &&
+         !(request.auth.uid in existing().memberUids) &&
+         request.auth.uid in incoming().memberUids &&
+         incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+         incoming().hostUid == existing().hostUid &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])) ||
+        // Action: Member leaves room
+        (request.auth.uid in existing().memberUids &&
+         !(request.auth.uid in incoming().memberUids) &&
+         incoming().hostUid == existing().hostUid &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])) ||
+        // Action: Host starts match / triggers events / resets to lobby
+        (existing().hostUid == request.auth.uid &&
+         incoming().hostUid == existing().hostUid &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeEvent', 'strikes', 'swappedCount', 'winner', 'updatedAt'])) ||
+        // Action: Active match member updates strikes/swaps/winner (locked once RECAP)
+        (existing().status == 'PLAYING' &&
+         request.auth.uid in existing().memberUids &&
+         incoming().hostUid == existing().hostUid &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeEvent', 'strikes', 'swappedCount', 'winner', 'updatedAt']))
+      );
+
+      allow delete: if isSignedIn() && isValidRoomCode(roomCode) && existing().hostUid == request.auth.uid;
+
+      // Subcollection: Room Players (denormalized memberUids for fast list queries)
+      match /players/{playerUid} {
+        allow get: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(playerUid) &&
+                      request.auth.uid in resource.data.memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(playerUid) &&
+                         request.auth.uid == playerUid &&
+                         isValidRoomPlayer(incoming()) &&
+                         incoming().userId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/rooms/$(roomCode)) &&
+                         incoming().keys().hasAll([
+                           'userId', 'displayName', 'memberUids', 'role', 'ready',
+                           'playerState', 'posX', 'posZ', 'yaw', 'equippedHat', 'lastCallout',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'displayName', 'memberUids', 'role', 'ready',
+                           'playerState', 'posX', 'posZ', 'yaw', 'equippedHat', 'lastCallout',
+                           'createdAt', 'updatedAt'
+                         ]);
+
+        allow update: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(playerUid) &&
+                         isValidRoomPlayer(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt && (
+          // Action: Owner updates own transform / ready / role / callout
+          (request.auth.uid == playerUid &&
+           incoming().diff(existing()).affectedKeys().hasOnly([
+             'displayName', 'memberUids', 'role', 'ready', 'playerState', 'posX', 'posZ', 'yaw', 'equippedHat', 'lastCallout', 'updatedAt'
+           ])) ||
+          // Action: Room member updates memberUids on join/leave or arrests/rescues target player
+          (request.auth.uid in existing().memberUids &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'playerState', 'updatedAt'])) ||
+          // Action: Joining player adds self to memberUids
+          (!(request.auth.uid in existing().memberUids) &&
+           request.auth.uid in incoming().memberUids &&
+           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+        );
+
+        allow delete: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(playerUid) &&
+                         existing().userId == request.auth.uid;
+      }
+
+      // Subcollection: Synchronized Display Case Vaults
+      match /vaults/{vaultId} {
+        allow get: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(vaultId) &&
+                      request.auth.uid in resource.data.memberUids;
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(vaultId) &&
+                         isValidVaultCase(incoming()) &&
+                         incoming().vaultId == vaultId &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/rooms/$(roomCode)) &&
+                         incoming().keys().hasAll([
+                           'vaultId', 'memberUids', 'itemType', 'vaultStatus', 'thiefUid',
+                           'forgeryGrade', 'fakeImageBase64', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'vaultId', 'memberUids', 'itemType', 'vaultStatus', 'thiefUid',
+                           'forgeryGrade', 'fakeImageBase64', 'createdAt', 'updatedAt'
+                         ]);
+
+        allow update: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(vaultId) &&
+                         isValidVaultCase(incoming()) &&
+                         incoming().vaultId == existing().vaultId &&
+                         incoming().itemType == existing().itemType &&
+                         incoming().createdAt == existing().createdAt && (
+          // Action: Room member swaps or exposes vault display
+          (request.auth.uid in existing().memberUids &&
+           incoming().diff(existing()).affectedKeys().hasOnly([
+             'memberUids', 'vaultStatus', 'thiefUid', 'forgeryGrade', 'fakeImageBase64', 'updatedAt'
+           ])) ||
+          // Action: Joining player adds self to memberUids
+          (!(request.auth.uid in existing().memberUids) &&
+           request.auth.uid in incoming().memberUids &&
+           incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+        );
+
+        allow delete: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(vaultId) &&
+                         get(/databases/$(database)/documents/rooms/$(roomCode)).data.hostUid == request.auth.uid;
+      }
+    }
+  }
+}
