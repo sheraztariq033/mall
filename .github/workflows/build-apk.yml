@@ -71,6 +71,16 @@ jobs:
             echo "Generated fallback debug.keystore"
           fi
 
+      - name: Restore google-services.json from secret (optional)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "WROTE_GS_FROM_SECRET=true" >> "$GITHUB_ENV"
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret"
+          fi
+
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
@@ -91,9 +101,13 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Remove temporary debug keystore
+      - name: Remove temporary signing and config files
         if: always()
-        run: rm -f debug.keystore
+        run: |
+          rm -f debug.keystore
+          if [ "${WROTE_GS_FROM_SECRET:-false}" = "true" ]; then
+            rm -f app/google-services.json
+          fi
 
   build-release:
     name: Build Release APK
@@ -151,6 +165,17 @@ jobs:
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "${RUNNER_TEMP}/my-upload-key.jks"
           echo "KEYSTORE_PATH=${RUNNER_TEMP}/my-upload-key.jks" >> "$GITHUB_ENV"
 
+      - name: Restore google-services.json from secret (optional)
+        if: steps.check_signing.outputs.has_signing == 'true'
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "WROTE_GS_FROM_SECRET=true" >> "$GITHUB_ENV"
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret"
+          fi
+
       - name: Make Gradle wrapper executable
         if: steps.check_signing.outputs.has_signing == 'true'
         run: chmod +x ./gradlew
@@ -177,9 +202,13 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Remove temporary release keystore
+      - name: Remove temporary release keystore and config files
         if: always()
-        run: rm -f "${RUNNER_TEMP}/my-upload-key.jks"
+        run: |
+          rm -f "${RUNNER_TEMP}/my-upload-key.jks"
+          if [ "${WROTE_GS_FROM_SECRET:-false}" = "true" ]; then
+            rm -f app/google-services.json
+          fi
 
   publish-release:
     name: Publish GitHub Release

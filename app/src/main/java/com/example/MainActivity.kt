@@ -54,6 +54,7 @@ import com.example.ui.theme.BootlegMallTheme
 import com.example.ui.theme.GlassSurfaceHigh
 import com.example.ui.theme.TextPrimary
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 
@@ -75,10 +76,14 @@ fun BootlegAppContent() {
     val scope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
 
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val firebaseReady = remember { FirebaseApp.getApps(context).isNotEmpty() }
+    var currentUser by remember { mutableStateOf(if (firebaseReady) Firebase.auth.currentUser else null) }
     var isDemoMode by remember { mutableStateOf(false) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(firebaseReady) {
+        if (!firebaseReady) {
+            return@DisposableEffect onDispose {}
+        }
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
             if (auth.currentUser != null) isDemoMode = false
@@ -87,8 +92,8 @@ fun BootlegAppContent() {
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    LaunchedEffect(Unit) {
-        if (currentUser == null && !isDemoMode) {
+    LaunchedEffect(firebaseReady) {
+        if (firebaseReady && currentUser == null && !isDemoMode) {
             attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
@@ -102,7 +107,7 @@ fun BootlegAppContent() {
     val user = currentUser
     if (user == null && !isDemoMode) {
         AuthScreen(
-            onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+            onAuthSuccess = { if (firebaseReady) currentUser = Firebase.auth.currentUser },
             onDemoMode = { isDemoMode = true }
         )
     } else if (isDemoMode && user == null) {
