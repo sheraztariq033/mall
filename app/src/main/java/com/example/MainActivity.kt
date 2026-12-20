@@ -166,6 +166,8 @@ private fun AuthenticatedBootlegApp(
     val activeRole by viewModel.activeMatchRole.collectAsState()
     val room by viewModel.currentRoom.collectAsState()
     val roomPlayers by viewModel.roomPlayers.collectAsState()
+    val roomVaults by viewModel.roomVaults.collectAsState()
+    val chatMessages by viewModel.chatMessages.collectAsState()
     val recap by viewModel.lastRecap.collectAsState()
     val toast by viewModel.toastMessage.collectAsState()
 
@@ -184,6 +186,25 @@ private fun AuthenticatedBootlegApp(
             MatchScreen(
                 role = activeRole,
                 profile = profile,
+                room = room,
+                roomPlayers = roomPlayers,
+                roomVaults = roomVaults,
+                chatMessages = chatMessages,
+                currentUserId = currentUserId,
+                onSendChat = { channel, kind, text, pingX, pingZ ->
+                    viewModel.sendRoomChat(channel, kind, text, pingX, pingZ)
+                },
+                onPushPlayerState = { x, z, yaw, playerState, outfitHex, isDisguised, carryingItemId, carryingFake, emote, lastCallout, pingX, pingZ, pingType ->
+                    viewModel.pushLivePlayerState(
+                        x = x, z = z, yaw = yaw, playerState = playerState, outfitHex = outfitHex,
+                        isDisguised = isDisguised, carryingItemId = carryingItemId, carryingFake = carryingFake,
+                        emote = emote, lastCallout = lastCallout, pingX = pingX, pingZ = pingZ, pingType = pingType
+                    )
+                },
+                onPushVaultUpdate = { vaultId, vaultStatus, alarmTriggered, forgeryGrade, fakeBase64 ->
+                    viewModel.pushVaultUpdate(vaultId, vaultStatus, alarmTriggered, forgeryGrade, fakeBase64)
+                },
+                onPushAlarm = { active, x, z -> viewModel.pushRoomAlarm(active, x, z) },
                 onMatchComplete = { viewModel.onMatchFinished(it) },
                 onExitMatch = { viewModel.exitMatchToHub() }
             )
@@ -193,6 +214,12 @@ private fun AuthenticatedBootlegApp(
                 room = room,
                 players = roomPlayers,
                 isHost = room?.hostUid == currentUserId,
+                onUpdateRoomConfig = { maxP, guards, backfill ->
+                    viewModel.updateRoomConfig(maxP, guards, backfill)
+                },
+                onAssignRole = { targetUid, nextRole ->
+                    viewModel.assignPlayerRole(targetUid, nextRole)
+                },
                 onStartRoomMatch = { viewModel.startRoomMatch() },
                 onLeaveRoom = { viewModel.leaveRoom() }
             )

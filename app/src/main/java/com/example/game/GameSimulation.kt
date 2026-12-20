@@ -1,8 +1,11 @@
 package com.example.game
 
-import android.graphics.Bitmap
+import com.example.data.ItemRarity
 import com.example.data.MallItemType
 import com.example.data.MatchRole
+import com.example.data.PlayerEmote
+import com.example.data.RoomPlayer
+import com.example.data.VaultCaseDoc
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -12,147 +15,28 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 
-enum class VaultState { REAL, STOLEN_EMPTY, SWAPPED, EXPOSED }
-enum class ActorState { ROAMING, BLENDING, DRAWING, JAILED, ESCAPED }
-enum class NpcBehavior { BROWSING, SELFIE, PANIC_RECORDING, STAMPEDE }
-enum class MallEvent(val banner: String) {
-    NONE(""),
-    FLASH_SALE("FLASH SALE SWARM — FREE COVER"),
-    SELFIE_WALL("VIP SELFIE WAVE — LIGHTS FLASHING"),
-    LOCKDOWN("LOCKDOWN — EXTRACT AT EXIT GATES")
-}
-enum class ContextActionType { NONE, STEAL, DRAW_FAKE, SWAP_FAKE, INSPECT_CASE, ARREST, RESCUE, EXTRACT }
-
-data class ContextAction(
-    val type: ContextActionType = ContextActionType.NONE,
-    val targetId: String = "",
-    val label: String = ""
-)
-
-data class SimVault(
-    val spot: VaultSpot,
-    var state: VaultState = VaultState.REAL,
-    var thiefId: String = "",
-    var forgeryGrade: String = "",
-    var forgeryTitle: String = "",
-    var matchScore: Int = 0,
-    var fakeBitmap: Bitmap? = null,
-    var fakeBase64: String = "",
-    var textureDirty: Boolean = false
-)
-
-data class SimNpc(
-    val id: Int,
-    var x: Float,
-    var z: Float,
-    var vx: Float = 0f,
-    var vz: Float = 0f,
-    var yaw: Float,
-    var targetX: Float,
-    var targetZ: Float,
-    var speed: Float,
-    var walkPhase: Float,
-    var speedNorm: Float = 0f,
-    var heightScale: Float = 1f,
-    val skinRgb: FloatArray,
-    val hairRgb: FloatArray,
-    val hoodieRgb: FloatArray,
-    val pantsRgb: FloatArray,
-    val shoeRgb: FloatArray,
-    val hasBag: Boolean,
-    val bagRgb: FloatArray,
-    var behavior: NpcBehavior = NpcBehavior.BROWSING,
-    var panicTimer: Float = 0f,
-    var flashCooldown: Float = 0f,
-    var isFlashing: Boolean = false
-)
-
-data class SimBot(
-    val id: String,
-    val name: String,
-    val isCop: Boolean,
-    var x: Float,
-    var z: Float,
-    var vx: Float = 0f,
-    var vz: Float = 0f,
-    var yaw: Float,
-    var targetX: Float,
-    var targetZ: Float,
-    var state: ActorState = ActorState.ROAMING,
-    var walkPhase: Float = 0f,
-    var speedNorm: Float = 0f,
-    var carryingRealType: MallItemType? = null,
-    var carryingFake: Boolean = false,
-    var actionCooldown: Float = 0f,
-    val skinRgb: FloatArray,
-    val hairRgb: FloatArray,
-    val outfitRgb: FloatArray,
-    val hatId: String,
-    var lastBubble: String = "",
-    var bubbleTimer: Float = 0f
-)
-
-data class RadarBlip(
-    val x: Float,
-    val z: Float,
-    val kind: String
-)
-
-data class MatchHudState(
-    val running: Boolean = false,
-    val timeRemainingSec: Int = 240,
-    val role: MatchRole = MatchRole.BOOTLEGGER,
-    val strikes: Int = 0,
-    val maxStrikes: Int = 3,
-    val swappedCount: Int = 0,
-    val totalVaults: Int = 6,
-    val playerState: ActorState = ActorState.ROAMING,
-    val isBlending: Boolean = false,
-    val isSprinting: Boolean = false,
-    val isCrouching: Boolean = false,
-    val isGrounded: Boolean = true,
-    val carryingItem: MallItemType? = null,
-    val carryingFake: Boolean = false,
-    val activeEvent: MallEvent = MallEvent.NONE,
-    val panicActive: Boolean = false,
-    val sirenFlash: Float = 0f,
-    val contextAction: ContextAction = ContextAction(),
-    val statusFeed: String = "Swipe a luxury vault item, then duck into a fitting room.",
-    val activeCallout: String = "",
-    val calloutTimer: Float = 0f,
-    val playerX: Float = 0f,
-    val playerZ: Float = 18f,
-    val playerYaw: Float = 0f,
-    val noiseRadius: Float = 0f,
-    val radarBlips: List<RadarBlip> = emptyList(),
-    val inspectingVault: SimVault? = null,
-    val showForgeryStudioFor: MallItemType? = null,
-    val forgeryTargetVaultId: String = "",
-    val showJailbreak: Boolean = false,
-    val matchFinished: Boolean = false,
-    val winnerLabel: String = "",
-    val playerWon: Boolean = false,
-    val swapsByPlayer: Int = 0,
-    val jailbreaksByPlayer: Int = 0,
-    val arrestsByPlayer: Int = 0,
-    val earnedBucks: Int = 0,
-    val rpDelta: Int = 0,
-    val fakesMade: List<ForgeryResult> = emptyList()
-)
-
 class GameSimulation(
     val playerRole: MatchRole,
     val playerHat: String = "hat_none",
     val playerOutfit: String = "outfit_street",
-    private val audio: AudioFeedback? = null
+    val maxTeamSize: Int = 6,
+    val guardTargetCount: Int = 2,
+    val botBackfill: Boolean = true,
+    private val audio: AudioFeedback? = null,
+    private val onVaultChanged: ((SimVault) -> Unit)? = null,
+    private val onAlarmTriggered: ((Boolean, Float, Float) -> Unit)? = null
 ) {
     val vaults: List<SimVault> = MallWorld.vaultSpots.map { SimVault(spot = it) }
     val npcs: MutableList<SimNpc> = mutableListOf()
     val bots: MutableList<SimBot> = mutableListOf()
+    val remoteHumans: MutableMap<String, RemoteHuman> = mutableMapOf()
+    val decoys: MutableList<DecoyGadget> = mutableListOf()
+    val flares: MutableList<FlashFlareFx> = mutableListOf()
+    val pings: MutableList<TeamPingBeacon> = mutableListOf()
 
-    // Player physical state (real velocity, momentum, jump gravity, smooth body yaw)
+    // Player physical state
     var playerX = 0f
-    var playerZ = if (playerRole == MatchRole.MALL_COP) 2f else 20.5f
+    var playerZ = if (playerRole == MatchRole.MALL_COP) 7f else 28f
     var playerY = 0f
     var playerVx = 0f
     var playerVz = 0f
@@ -160,49 +44,68 @@ class GameSimulation(
     var playerGrounded = true
     var landingSquash = 0f
 
-    var playerYaw = 0f          // camera orbit yaw (radians, 0 looks toward -Z)
-    var playerBodyYaw = 0f      // articulated character facing yaw (smoothly turns into velocity)
-    var playerPitch = 0.14f     // 3rd-person camera pitch elevation angle
-    var playerSpeedNorm = 0f    // 0..1 normalized ground speed driving limb swing
-    var playerLean = 0f         // forward lean pitch when accelerating/sprinting
-    var playerTurnTilt = 0f     // subtle lateral roll when turning sharply
+    var playerYaw = 0f
+    var playerBodyYaw = 0f
+    var playerPitch = 0.16f
+    var playerSpeedNorm = 0f
+    var playerLean = 0f
+    var playerTurnTilt = 0f
     var walkBobPhase = 0f
-
-    // Smooth 3rd-person spring-arm camera distance
-    var currentCamDist = 4.9f
+    var currentCamDist = 5.1f
 
     var playerState: ActorState = ActorState.ROAMING
     var isBlending = false
     var isSprinting = false
     var isCrouching = false
+    var isDisguised = false
+    var copiedSkinRgb: FloatArray? = null
+    var copiedHairRgb: FloatArray? = null
+    var copiedShirtRgb: FloatArray? = null
+    var copiedPantsRgb: FloatArray? = null
+    var copiedShoeRgb: FloatArray? = null
+
+    var activeEmote: PlayerEmote = PlayerEmote.NONE
+    var emoteTimer = 0f
+
     var screenShake = 0f
     var sirenFlash = 0f
+    var flashBlindAlpha = 0f
     var speedBoostTimer = 0f
+    var decoyCooldown = 0f
+    var flareCooldown = 0f
+
+    var alarmActiveTimer = 0f
+    var alarmX = 0f
+    var alarmZ = 0f
+    var unlockState: AlarmUnlockState? = null
 
     var carryingVaultId: String = ""
     var carryingItem: MallItemType? = null
+    var carryingItemId: String = ""
+    var carryingItemLabel: String = ""
     var carryingFake: ForgeryResult? = null
     val fakesMadeByPlayer = mutableListOf<ForgeryResult>()
 
     var moveInputX = 0f
     var moveInputY = 0f
 
-    var timeRemaining = 240f
+    var timeRemaining = 270f
     var strikes = 0
     var activeEvent = MallEvent.NONE
     var eventTimer = 0f
-    var nextEventAt = 185f
+    var nextEventAt = 210f
     var panicTimer = 0f
 
     var swapsByPlayer = 0
     var jailbreaksByPlayer = 0
     var arrestsByPlayer = 0
+    var totalLootValue = 0
     var escapedByPlayer = false
 
     var statusFeed = if (playerRole == MatchRole.MALL_COP) {
-        "Patrol the vaults on your Segway and inspect suspicious cases."
+        "Patrol both wings & Courtyard. Watch line-of-sight suspicion."
     } else {
-        "Swipe a luxury vault item, then duck into a fitting room."
+        "Copy a disguise, crack rare cases, or distract Guards with decoys."
     }
     var activeCallout = ""
     var calloutTimer = 0f
@@ -215,8 +118,8 @@ class GameSimulation(
     var lastContext = ContextAction()
 
     private var hudTickAccum = 0f
+    private var maxPlayerSuspicion = 0f
 
-    // Palette of natural human skin tones and hair colors
     private val skinTones = listOf(
         floatArrayOf(0.95f, 0.80f, 0.69f),
         floatArrayOf(0.89f, 0.70f, 0.56f),
@@ -233,19 +136,28 @@ class GameSimulation(
     )
 
     init {
-        spawnCrowdNpcs(74)
-        spawnMatchBots()
+        spawnCrowdNpcs(84)
+        if (botBackfill) spawnMatchBots()
     }
 
     val playerOutfitRgb: FloatArray
-        get() = when (playerOutfit) {
+        get() = copiedShirtRgb ?: when (playerOutfit) {
             "outfit_gold" -> floatArrayOf(0.95f, 0.76f, 0.24f)
             "outfit_ninja" -> floatArrayOf(0.18f, 0.17f, 0.25f)
             else -> if (playerRole == MatchRole.MALL_COP) {
-                floatArrayOf(0.13f, 0.28f, 0.54f)
+                floatArrayOf(0.13f, 0.32f, 0.62f)
             } else {
-                floatArrayOf(0.16f, 0.68f, 0.58f)
+                floatArrayOf(0.16f, 0.72f, 0.56f)
             }
+        }
+
+    val playerOutfitHex: String
+        get() {
+            val c = playerOutfitRgb
+            val r = (c[0].coerceIn(0f, 1f) * 255).toInt()
+            val g = (c[1].coerceIn(0f, 1f) * 255).toInt()
+            val b = (c[2].coerceIn(0f, 1f) * 255).toInt()
+            return "#%02X%02X%02X".format(r, g, b)
         }
 
     private fun spawnCrowdNpcs(count: Int) {
@@ -256,10 +168,11 @@ class GameSimulation(
             floatArrayOf(0.55f, 0.40f, 0.82f),
             floatArrayOf(0.20f, 0.70f, 0.50f),
             floatArrayOf(0.88f, 0.88f, 0.90f),
-            floatArrayOf(0.24f, 0.27f, 0.34f),
+            floatArrayOf(0.26f, 0.30f, 0.38f),
             floatArrayOf(0.88f, 0.46f, 0.22f),
             floatArrayOf(0.68f, 0.32f, 0.48f),
-            floatArrayOf(0.36f, 0.52f, 0.44f)
+            floatArrayOf(0.36f, 0.56f, 0.44f),
+            floatArrayOf(0.92f, 0.54f, 0.66f)
         )
         val pants = listOf(
             floatArrayOf(0.16f, 0.18f, 0.24f),
@@ -280,20 +193,20 @@ class GameSimulation(
             floatArrayOf(0.24f, 0.74f, 0.56f)
         )
         for (i in 0 until count) {
-            val wp = MallWorld.patrolWaypoints[i % MallWorld.patrolWaypoints.size]
-            val sx = wp.first + (Random.nextFloat() - 0.5f) * 8f
-            val sz = wp.second + (Random.nextFloat() - 0.5f) * 8f
-            val (rx, rz) = MallWorld.resolveCollision(sx, sz, 0.45f)
-            val nextWp = MallWorld.patrolWaypoints[(i + 3) % MallWorld.patrolWaypoints.size]
+            val node = MallWorld.navNodes[i % MallWorld.navNodes.size]
+            val sx = node.x + (Random.nextFloat() - 0.5f) * 3.5f
+            val sz = node.z + (Random.nextFloat() - 0.5f) * 3.5f
+            val (rx, rz) = MallWorld.resolveCollision(sx, sz, 0.42f)
+            val goalNode = MallWorld.navNodes[(i * 5 + 3) % MallWorld.navNodes.size]
             npcs.add(
                 SimNpc(
                     id = i,
                     x = rx,
                     z = rz,
                     yaw = Random.nextFloat() * 6.28f,
-                    targetX = nextWp.first + (Random.nextFloat() - 0.5f) * 4f,
-                    targetZ = nextWp.second + (Random.nextFloat() - 0.5f) * 4f,
-                    speed = 1.6f + Random.nextFloat() * 1.15f,
+                    goalX = goalNode.x,
+                    goalZ = goalNode.z,
+                    speed = 1.65f + Random.nextFloat() * 1.15f,
                     walkPhase = Random.nextFloat() * 6.28f,
                     heightScale = 0.92f + (i % 7) * 0.025f,
                     skinRgb = skinTones[i % skinTones.size],
@@ -303,31 +216,43 @@ class GameSimulation(
                     shoeRgb = shoes[(i * 2) % shoes.size],
                     hasBag = i % 2 == 0,
                     bagRgb = bags[i % bags.size],
-                    behavior = if (i % 7 == 0) NpcBehavior.SELFIE else NpcBehavior.BROWSING
+                    behavior = when {
+                        i % 8 == 0 -> NpcBehavior.SELFIE
+                        i % 7 == 0 -> NpcBehavior.FOUNTAIN_LOOP
+                        else -> NpcBehavior.STROLLING
+                    },
+                    lastProgressX = rx,
+                    lastProgressZ = rz
                 )
             )
         }
     }
 
     private fun spawnMatchBots() {
-        val thiefCount = if (playerRole == MatchRole.BOOTLEGGER) 5 else 6
-        val copCount = if (playerRole == MatchRole.MALL_COP) 1 else 2
-        val thiefNames = listOf("VoltGhost", "ScribbleKid", "SwooshFan", "LaceBandit", "BoxSwapper", "HypeMime")
-        val copNames = listOf("SargeSegway", "OfficerFlash")
+        val totalGuards = guardTargetCount.coerceIn(1, (maxTeamSize - 1).coerceAtLeast(1))
+        val totalThieves = (maxTeamSize - totalGuards).coerceIn(1, 7)
+        val copCount = (totalGuards - if (playerRole == MatchRole.MALL_COP) 1 else 0).coerceAtLeast(0)
+        val thiefCount = (totalThieves - if (playerRole == MatchRole.BOOTLEGGER) 1 else 0).coerceAtLeast(0)
+
+        val thiefNames = listOf("VoltGhost", "ScribbleKid", "SwooshFan", "LaceBandit", "BoxSwapper", "HypeMime", "ArtRogue")
+        val copNames = listOf("SargeSegway", "OfficerFlash", "SgtPetal", "GuardPulse")
         val hats = listOf("hat_none", "hat_cone", "hat_bucket", "hat_siren")
 
         for (i in 0 until thiefCount) {
-            val wp = MallWorld.patrolWaypoints[(i * 2) % MallWorld.patrolWaypoints.size]
+            val node = MallWorld.navNodes[(i * 4 + 8) % MallWorld.navNodes.size]
+            val target = MallWorld.vaultSpots[(i * 2) % MallWorld.vaultSpots.size]
             bots.add(
                 SimBot(
                     id = "bot_thief_$i",
                     name = thiefNames[i % thiefNames.size],
                     isCop = false,
-                    x = wp.first + 1.2f,
-                    z = wp.second - 1.2f,
+                    x = node.x,
+                    z = node.z,
                     yaw = Random.nextFloat() * 6.28f,
-                    targetX = MallWorld.vaultSpots[i % MallWorld.vaultSpots.size].x,
-                    targetZ = MallWorld.vaultSpots[i % MallWorld.vaultSpots.size].z,
+                    goalX = target.x,
+                    goalZ = target.z,
+                    lastCheckX = node.x,
+                    lastCheckZ = node.z,
                     skinRgb = skinTones[(i + 1) % skinTones.size],
                     hairRgb = hairColors[(i + 2) % hairColors.size],
                     outfitRgb = floatArrayOf(0.28f + (i % 3) * 0.22f, 0.36f + (i % 2) * 0.14f, 0.72f - (i % 2) * 0.30f),
@@ -335,33 +260,207 @@ class GameSimulation(
                 )
             )
         }
+        val copSpawns = listOf(-8f to -4f, 8f to -4f, -8f to 10f, 8f to 10f)
         for (i in 0 until copCount) {
+            val sp = copSpawns[i % copSpawns.size]
+            val target = MallWorld.vaultSpots[(i * 3) % MallWorld.vaultSpots.size]
             bots.add(
                 SimBot(
                     id = "bot_cop_$i",
                     name = copNames[i % copNames.size],
                     isCop = true,
-                    x = if (i == 0) -6f else 6f,
-                    z = if (i == 0) -4f else 4f,
+                    x = sp.first,
+                    z = sp.second,
                     yaw = 0f,
-                    targetX = MallWorld.vaultSpots[i * 2].x,
-                    targetZ = MallWorld.vaultSpots[i * 2].z,
+                    goalX = target.x,
+                    goalZ = target.z,
+                    lastCheckX = sp.first,
+                    lastCheckZ = sp.second,
                     skinRgb = skinTones[(i + 2) % skinTones.size],
                     hairRgb = hairColors[0],
-                    outfitRgb = floatArrayOf(0.11f, 0.24f, 0.52f),
+                    outfitRgb = floatArrayOf(0.11f, 0.24f, 0.54f),
                     hatId = "hat_siren"
                 )
             )
         }
     }
 
+    fun syncRemotePlayers(players: List<RoomPlayer>, localUid: String) {
+        val activeIds = mutableSetOf<String>()
+        for (p in players) {
+            if (p.userId == localUid || p.userId.isBlank()) continue
+            activeIds.add(p.userId)
+            val parsedColor = parseHexColor(p.outfitHex)
+            val existing = remoteHumans[p.userId]
+            val isCop = p.team == "GUARD" || p.role == "MALL_COP"
+            val st = ActorState.entries.firstOrNull { it.name == p.playerState } ?: ActorState.ROAMING
+            val em = PlayerEmote.fromRaw(p.emote)
+            if (existing == null) {
+                remoteHumans[p.userId] = RemoteHuman(
+                    userId = p.userId,
+                    displayName = p.displayName,
+                    isCop = isCop,
+                    x = p.posX.toFloat(),
+                    z = p.posZ.toFloat(),
+                    yaw = p.yaw.toFloat(),
+                    targetX = p.posX.toFloat(),
+                    targetZ = p.posZ.toFloat(),
+                    targetYaw = p.yaw.toFloat(),
+                    state = st,
+                    hatId = p.equippedHat,
+                    outfitRgb = parsedColor,
+                    isDisguised = p.isDisguised,
+                    carryingLoot = p.carryingItemId.isNotBlank() && !p.carryingFake,
+                    carryingFake = p.carryingFake,
+                    emote = em,
+                    lastCallout = p.lastCallout,
+                    bubbleTimer = if (p.lastCallout.isNotBlank()) 3.5f else 0f
+                )
+            } else {
+                existing.targetX = p.posX.toFloat()
+                existing.targetZ = p.posZ.toFloat()
+                existing.targetYaw = p.yaw.toFloat()
+                existing.state = st
+                existing.hatId = p.equippedHat
+                existing.outfitRgb = parsedColor
+                existing.isDisguised = p.isDisguised
+                existing.carryingLoot = p.carryingItemId.isNotBlank() && !p.carryingFake
+                existing.carryingFake = p.carryingFake
+                existing.emote = em
+                if (p.lastCallout != existing.lastCallout && p.lastCallout.isNotBlank()) {
+                    existing.lastCallout = p.lastCallout
+                    existing.bubbleTimer = 3.5f
+                }
+            }
+        }
+        remoteHumans.keys.retainAll(activeIds)
+    }
+
+    fun syncRemoteVaults(docs: List<VaultCaseDoc>) {
+        for (doc in docs) {
+            val v = vaults.firstOrNull { it.spot.id == doc.vaultId } ?: continue
+            val nextState = VaultState.entries.firstOrNull { it.name == doc.vaultStatus } ?: VaultState.REAL
+            if (v.state != nextState || (doc.fakeImageBase64.isNotBlank() && doc.fakeImageBase64 != v.fakeBase64)) {
+                v.state = nextState
+                v.thiefId = doc.thiefUid
+                v.forgeryGrade = doc.forgeryGrade
+                v.alarmTriggered = doc.alarmTriggered
+                if (doc.fakeImageBase64.isNotBlank() && doc.fakeImageBase64 != v.fakeBase64) {
+                    v.fakeBase64 = doc.fakeImageBase64
+                    v.fakeBitmap = ForgeryBitmapHelper.decodeBase64(doc.fakeImageBase64)
+                    v.textureDirty = v.fakeBitmap != null
+                }
+            }
+        }
+    }
+
+    private fun parseHexColor(hex: String): FloatArray {
+        return try {
+            val c = android.graphics.Color.parseColor(hex)
+            floatArrayOf(
+                android.graphics.Color.red(c) / 255f,
+                android.graphics.Color.green(c) / 255f,
+                android.graphics.Color.blue(c) / 255f
+            )
+        } catch (_: Exception) {
+            floatArrayOf(0.17f, 0.90f, 0.65f)
+        }
+    }
+
     fun requestJump() {
-        if (playerState == ActorState.DRAWING || playerState == ActorState.JAILED || pendingForgeryFor != null) return
+        if (playerState == ActorState.DRAWING || playerState == ActorState.JAILED || pendingForgeryFor != null || unlockState != null) return
         if (playerGrounded) {
-            playerVy = if (playerRole == MatchRole.MALL_COP) 5.8f else 7.4f
+            playerVy = if (playerRole == MatchRole.MALL_COP) 6.0f else 7.6f
             playerGrounded = false
             landingSquash = -0.14f
             audio?.playQuickChatPing()
+        }
+    }
+
+    fun tossDecoy() {
+        if (decoyCooldown > 0f || playerState == ActorState.JAILED || playerState == ActorState.DRAWING) return
+        val dirX = -sin(playerYaw)
+        val dirZ = -cos(playerYaw)
+        val (dx, dz) = MallWorld.resolveCollision(playerX + dirX * 4.5f, playerZ + dirZ * 4.5f, 0.35f)
+        decoys.add(DecoyGadget(dx, dz, timeLeft = 9.5f))
+        decoyCooldown = 14f
+        audio?.playQuickChatPing()
+        statusFeed = "Decoy tossed! Guards & crowd pulling toward noise."
+        // Alert nearby AI guards and curious shoppers
+        for (bot in bots) {
+            if (bot.isCop && hypot(bot.x - dx, bot.z - dz) < 22f) {
+                bot.goalX = dx
+                bot.goalZ = dz
+                bot.investigateTimer = 8f
+                bot.lastBubble = "What was that noise?"
+                bot.bubbleTimer = 2.6f
+            }
+        }
+        for (npc in npcs) {
+            if (hypot(npc.x - dx, npc.z - dz) < 12f && npc.panicTimer <= 0f) {
+                npc.goalX = dx + (Random.nextFloat() - 0.5f) * 3f
+                npc.goalZ = dz + (Random.nextFloat() - 0.5f) * 3f
+                npc.pauseTimer = 0f
+            }
+        }
+    }
+
+    fun popFlashFlare() {
+        if (flareCooldown > 0f || playerState == ActorState.JAILED || playerState == ActorState.DRAWING) return
+        flares.add(FlashFlareFx(playerX, playerZ, timeLeft = 1.4f))
+        flareCooldown = 18f
+        flashBlindAlpha = 0.55f
+        screenShake = 0.4f
+        audio?.playShutterBurst()
+        var stunned = 0
+        for (bot in bots) {
+            if (bot.isCop && hypot(bot.x - playerX, bot.z - playerZ) < 10.5f) {
+                bot.stunTimer = 4.5f
+                bot.suspicionOnPlayer = (bot.suspicionOnPlayer - 35f).coerceAtLeast(0f)
+                bot.lastBubble = "ARGH! My eyes!"
+                bot.bubbleTimer = 3f
+                stunned++
+            }
+        }
+        statusFeed = if (stunned > 0) "Flash flare dazzled $stunned Guard(s)!" else "Camera flash flare popped!"
+    }
+
+    fun copyNearestShopperDisguise(): Boolean {
+        if (playerRole == MatchRole.MALL_COP || playerState == ActorState.JAILED) return false
+        val nearest = npcs
+            .filter { it.panicTimer <= 0f && hypot(it.x - playerX, it.z - playerZ) < 4.5f }
+            .minByOrNull { hypot(it.x - playerX, it.z - playerZ) } ?: return false
+
+        copiedSkinRgb = nearest.skinRgb.clone()
+        copiedHairRgb = nearest.hairRgb.clone()
+        copiedShirtRgb = nearest.hoodieRgb.clone()
+        copiedPantsRgb = nearest.pantsRgb.clone()
+        copiedShoeRgb = nearest.shoeRgb.clone()
+        isDisguised = true
+        isBlending = true
+        audio?.playBlendToggle(true)
+        statusFeed = "Disguise copied! Blend slows Guard suspicion."
+        return true
+    }
+
+    fun triggerEmote(emote: PlayerEmote) {
+        activeEmote = emote
+        emoteTimer = 3.5f
+        audio?.playQuickChatPing()
+    }
+
+    fun addTeamPing(x: Float, z: Float, label: String, isGuardTeam: Boolean) {
+        pings.add(TeamPingBeacon(x, z, label, isGuardTeam, timeLeft = 9f))
+        if (pings.size > 6) pings.removeAt(0)
+        // Guards also route to teammate pings
+        if (isGuardTeam) {
+            for (bot in bots) {
+                if (bot.isCop && hypot(bot.x - x, bot.z - z) < 28f) {
+                    bot.goalX = x
+                    bot.goalZ = z
+                    bot.investigateTimer = 7f
+                }
+            }
         }
     }
 
@@ -372,26 +471,47 @@ class GameSimulation(
         timeRemaining = (timeRemaining - dt).coerceAtLeast(0f)
         if (screenShake > 0f) screenShake = (screenShake - dt * 2.5f).coerceAtLeast(0f)
         if (sirenFlash > 0f) sirenFlash = (sirenFlash - dt * 0.6f).coerceAtLeast(0f)
+        if (flashBlindAlpha > 0f) flashBlindAlpha = (flashBlindAlpha - dt * 1.4f).coerceAtLeast(0f)
         if (speedBoostTimer > 0f) speedBoostTimer = (speedBoostTimer - dt).coerceAtLeast(0f)
+        if (decoyCooldown > 0f) decoyCooldown = (decoyCooldown - dt).coerceAtLeast(0f)
+        if (flareCooldown > 0f) flareCooldown = (flareCooldown - dt).coerceAtLeast(0f)
+        if (alarmActiveTimer > 0f) alarmActiveTimer = (alarmActiveTimer - dt).coerceAtLeast(0f)
         if (calloutTimer > 0f) calloutTimer = (calloutTimer - dt).coerceAtLeast(0f)
+        if (emoteTimer > 0f) {
+            emoteTimer -= dt
+            if (emoteTimer <= 0f) activeEmote = PlayerEmote.NONE
+        }
         landingSquash += (0f - landingSquash) * (1f - kotlin.math.exp(-12f * dt))
+
+        // Tick gadgets & pings
+        decoys.forEach { it.timeLeft -= dt }
+        decoys.removeAll { it.timeLeft <= 0f }
+        flares.forEach { it.timeLeft -= dt }
+        flares.removeAll { it.timeLeft <= 0f }
+        pings.forEach { it.timeLeft -= dt }
+        pings.removeAll { it.timeLeft <= 0f }
+
+        // Tick timing-ring alarm lock minigame
+        unlockState?.let { lock ->
+            lock.needleAngle = (lock.needleAngle + dt * lock.speed) % (2f * PI.toFloat())
+        }
 
         if (panicTimer > 0f) {
             panicTimer = (panicTimer - dt).coerceAtLeast(0f)
-            if (panicTimer > 0f && Random.nextFloat() < dt * 2.5f) {
+            if (panicTimer > 0f && Random.nextFloat() < dt * 2.4f) {
                 audio?.playShutterBurst()
             }
         }
 
-        // Dynamic Mall Events
+        // Dynamic Gallery Events
         if (timeRemaining <= 60f && activeEvent != MallEvent.LOCKDOWN) {
             activeEvent = MallEvent.LOCKDOWN
-            statusFeed = "LOCKDOWN! Exits glowing — extract now."
+            statusFeed = "LOCKDOWN! Gates open — extract now!"
             audio?.playQuickChatPing()
         } else if (timeRemaining <= nextEventAt && timeRemaining > 65f) {
             activeEvent = if (Random.nextBoolean()) MallEvent.FLASH_SALE else MallEvent.SELFIE_WALL
-            eventTimer = 22f
-            nextEventAt -= 55f
+            eventTimer = 24f
+            nextEventAt -= 60f
             statusFeed = activeEvent.banner
             audio?.playQuickChatPing()
             triggerEventBehavior(activeEvent)
@@ -401,21 +521,20 @@ class GameSimulation(
             if (eventTimer <= 0f) activeEvent = MallEvent.NONE
         }
 
-        // --- Player Physics (momentum, friction, jump gravity, smooth body yaw) ---
-        if (playerState != ActorState.DRAWING && playerState != ActorState.JAILED && pendingForgeryFor == null) {
+        // Player Movement & Physics
+        if (playerState != ActorState.DRAWING && playerState != ActorState.JAILED && pendingForgeryFor == null && unlockState == null) {
             val maxSpeed = when {
-                playerRole == MatchRole.MALL_COP -> if (isSprinting) 8.6f else 6.0f
-                isBlending -> 2.3f
+                playerRole == MatchRole.MALL_COP -> if (isSprinting) 9.0f else 6.2f
+                isBlending -> 2.35f
                 isCrouching -> 3.0f
-                isSprinting -> 7.8f
-                else -> 4.9f
+                isSprinting -> 8.2f
+                else -> 5.1f
             } * if (speedBoostTimer > 0f) 1.32f else 1f
 
             val forwardX = -sin(playerYaw)
             val forwardZ = -cos(playerYaw)
             val rightX = cos(playerYaw)
             val rightZ = -sin(playerYaw)
-
             val rawLen = hypot(moveInputX, moveInputY).coerceAtMost(1f)
             val desiredVx: Float
             val desiredVz: Float
@@ -430,17 +549,11 @@ class GameSimulation(
                 desiredVz = 0f
             }
 
-            // Smooth acceleration & ground friction (slightly slipperier in air)
-            val accelRate = if (playerGrounded) {
-                if (rawLen > 0.06f) 12.5f else 10.5f
-            } else {
-                3.2f
-            }
+            val accelRate = if (playerGrounded) (if (rawLen > 0.06f) 12.5f else 10.5f) else 3.2f
             val blend = 1f - kotlin.math.exp(-accelRate * dt)
             playerVx += (desiredVx - playerVx) * blend
             playerVz += (desiredVz - playerVz) * blend
 
-            // Integrate XZ position + world collision (bounce/slide stop)
             val nextX = playerX + playerVx * dt
             val nextZ = playerZ + playerVz * dt
             val (rx, rz) = MallWorld.resolveCollision(nextX, nextZ, 0.48f, allowJailExit = true)
@@ -449,39 +562,30 @@ class GameSimulation(
             playerX = rx
             playerZ = rz
 
-            // Vertical Jump & Gravity Physics
             if (!playerGrounded || playerVy != 0f) {
                 playerVy -= 19.5f * dt
                 playerY += playerVy * dt
                 if (playerY <= 0f) {
                     playerY = 0f
-                    if (playerVy < -3.0f) {
-                        landingSquash = 0.16f
-                    }
+                    if (playerVy < -3.0f) landingSquash = 0.16f
                     playerVy = 0f
                     playerGrounded = true
                 }
             }
 
-            // Compute ground speed, gait cycle, lean, and smooth body turn
             val speed = hypot(playerVx, playerVz)
-            playerSpeedNorm = (speed / 7.8f).coerceIn(0f, 1.15f)
+            playerSpeedNorm = (speed / 8.0f).coerceIn(0f, 1.15f)
             if (speed > 0.28f) {
                 val targetYaw = atan2(-playerVx, -playerVz)
                 val diff = normalizeAngle(targetYaw - playerBodyYaw)
-                val turnStep = (1f - kotlin.math.exp(-11.5f * dt)) * diff
-                playerBodyYaw = normalizeAngle(playerBodyYaw + turnStep)
+                playerBodyYaw = normalizeAngle(playerBodyYaw + (1f - kotlin.math.exp(-11.5f * dt)) * diff)
                 playerTurnTilt += ((diff * 0.22f).coerceIn(-0.18f, 0.18f) - playerTurnTilt) * (1f - kotlin.math.exp(-10f * dt))
                 walkBobPhase += dt * (2.6f + speed * 1.45f)
             } else {
                 playerTurnTilt *= (1f - kotlin.math.exp(-10f * dt))
                 walkBobPhase += dt * 1.6f
             }
-            val targetLean = if (playerRole == MatchRole.MALL_COP) {
-                (speed / 9f) * 0.16f
-            } else {
-                (speed / 8f) * 0.18f
-            }
+            val targetLean = (speed / 8.5f) * 0.17f
             playerLean += (targetLean - playerLean) * (1f - kotlin.math.exp(-9f * dt))
         } else {
             playerVx = 0f
@@ -490,6 +594,8 @@ class GameSimulation(
             playerLean = 0f
         }
 
+        // Smoothly interpolate remote real players
+        updateRemoteHumans(dt)
         updateNpcs(dt)
         updateBots(dt)
         resolveCharacterSeparations(dt)
@@ -504,17 +610,354 @@ class GameSimulation(
         return false
     }
 
+    private fun updateRemoteHumans(dt: Float) {
+        val lerp = 1f - kotlin.math.exp(-9f * dt)
+        for (rh in remoteHumans.values) {
+            if (rh.bubbleTimer > 0f) rh.bubbleTimer -= dt
+            val prevX = rh.x
+            val prevZ = rh.z
+            rh.x += (rh.targetX - rh.x) * lerp
+            rh.z += (rh.targetZ - rh.z) * lerp
+            rh.yaw = normalizeAngle(rh.yaw + normalizeAngle(rh.targetYaw - rh.yaw) * lerp)
+            val spd = hypot(rh.x - prevX, rh.z - prevZ) / dt.coerceAtLeast(0.01f)
+            rh.speedNorm = (spd / 7.5f).coerceIn(0f, 1.15f)
+            rh.walkPhase += dt * (if (spd > 0.25f) 2.5f + spd * 1.4f else 1.4f)
+        }
+    }
+
     /**
-     * Solid circle-vs-circle character separation with elastic pushback impulses
-     * so humans physically bump and weave around each other instead of ghosting.
+     * Waypoint-graph routed NPC navigation with obstacle whisker steering,
+     * stuck recovery, bench sitting, exhibit admiring, and fountain strolling.
      */
+    private fun updateNpcs(dt: Float) {
+        for (npc in npcs) {
+            if (npc.panicTimer > 0f) {
+                npc.panicTimer -= dt
+                npc.isSitting = false
+                npc.flashCooldown -= dt
+                if (npc.flashCooldown <= 0f) {
+                    npc.isFlashing = npc.behavior == NpcBehavior.PANIC_RECORDING
+                    npc.flashCooldown = 0.35f + Random.nextFloat() * 0.45f
+                } else if (npc.flashCooldown < 0.2f) {
+                    npc.isFlashing = false
+                }
+                if (npc.panicTimer <= 0f) {
+                    npc.behavior = NpcBehavior.STROLLING
+                    npc.isFlashing = false
+                }
+            } else {
+                npc.isFlashing = npc.behavior == NpcBehavior.SELFIE && (sin(npc.walkPhase * 2f) > 0.96f)
+            }
+
+            if (npc.pauseTimer > 0f && npc.panicTimer <= 0f) {
+                npc.pauseTimer -= dt
+                npc.vx *= (1f - kotlin.math.exp(-8f * dt))
+                npc.vz *= (1f - kotlin.math.exp(-8f * dt))
+                npc.speedNorm = 0f
+                npc.walkPhase += dt * 1.1f
+                if (npc.pauseTimer <= 0f) {
+                    npc.isSitting = false
+                    pickNewNpcGoal(npc)
+                }
+                continue
+            }
+
+            val spd = when (npc.behavior) {
+                NpcBehavior.STAMPEDE -> npc.speed * 2.35f
+                NpcBehavior.FOUNTAIN_LOOP -> npc.speed * 0.92f
+                else -> npc.speed
+            }
+            val goalDist = hypot(npc.goalX - npc.x, npc.goalZ - npc.z)
+            if (goalDist < 1.8f) {
+                if (npc.panicTimer <= 0f && Random.nextFloat() < 0.55f) {
+                    npc.pauseTimer = 3.0f + Random.nextFloat() * 4.5f
+                    if (npc.behavior == NpcBehavior.SITTING_BENCH) npc.isSitting = true
+                } else {
+                    pickNewNpcGoal(npc)
+                }
+                continue
+            }
+
+            val (hopX, hopZ) = MallWorld.nextWaypointToward(npc.x, npc.z, npc.goalX, npc.goalZ)
+            val dx = hopX - npc.x
+            val dz = hopZ - npc.z
+            val d = hypot(dx, dz).coerceAtLeast(0.01f)
+            var steerX = dx / d
+            var steerZ = dz / d
+
+            // Forward obstacle whisker avoidance
+            val clearAhead = MallWorld.raycastWallDistance(npc.x, npc.z, steerX, steerZ, 1.8f, margin = 0.25f)
+            if (clearAhead < 1.35f) {
+                val leftX = -steerZ
+                val leftZ = steerX
+                val leftClear = MallWorld.raycastWallDistance(npc.x, npc.z, leftX, leftZ, 2.2f, margin = 0.2f)
+                val rightClear = MallWorld.raycastWallDistance(npc.x, npc.z, -leftX, -leftZ, 2.2f, margin = 0.2f)
+                val turn = if (leftClear >= rightClear) 1f else -1f
+                steerX = steerX * 0.4f + leftX * turn * 0.9f
+                steerZ = steerZ * 0.4f + leftZ * turn * 0.9f
+                val sn = hypot(steerX, steerZ).coerceAtLeast(0.01f)
+                steerX /= sn
+                steerZ /= sn
+            }
+
+            val desVx = steerX * spd
+            val desVz = steerZ * spd
+            val blend = 1f - kotlin.math.exp(-5.0f * dt)
+            npc.vx += (desVx - npc.vx) * blend
+            npc.vz += (desVz - npc.vz) * blend
+
+            val (rx, rz) = MallWorld.resolveCollision(npc.x + npc.vx * dt, npc.z + npc.vz * dt, 0.40f)
+            npc.x = rx
+            npc.z = rz
+
+            // Stuck detection & automatic reroute
+            npc.stuckTimer += dt
+            if (npc.stuckTimer >= 1.6f) {
+                val moved = hypot(npc.x - npc.lastProgressX, npc.z - npc.lastProgressZ)
+                if (moved < 0.65f && npc.pauseTimer <= 0f) {
+                    pickNewNpcGoal(npc)
+                }
+                npc.lastProgressX = npc.x
+                npc.lastProgressZ = npc.z
+                npc.stuckTimer = 0f
+            }
+
+            val curSpd = hypot(npc.vx, npc.vz)
+            npc.speedNorm = (curSpd / 4.2f).coerceIn(0f, 1.2f)
+            if (curSpd > 0.22f) {
+                val targetYaw = atan2(-npc.vx, -npc.vz)
+                npc.yaw = normalizeAngle(npc.yaw + normalizeAngle(targetYaw - npc.yaw) * (1f - kotlin.math.exp(-7f * dt)))
+                npc.walkPhase += dt * (2.2f + curSpd * 1.65f)
+            } else {
+                npc.walkPhase += dt * 1.2f
+            }
+        }
+    }
+
+    private fun pickNewNpcGoal(npc: SimNpc) {
+        val roll = Random.nextFloat()
+        when {
+            roll < 0.25f -> {
+                val v = MallWorld.vaultSpots.random()
+                val ang = Random.nextFloat() * 6.28f
+                npc.goalX = v.x + cos(ang) * 2.5f
+                npc.goalZ = v.z + sin(ang) * 2.5f
+                npc.behavior = NpcBehavior.ADMIRING_EXHIBIT
+            }
+            roll < 0.38f -> {
+                val b = MallWorld.benches.random()
+                npc.goalX = b.x
+                npc.goalZ = b.z
+                npc.behavior = NpcBehavior.SITTING_BENCH
+            }
+            roll < 0.54f -> {
+                val ang = Random.nextFloat() * 6.28f
+                npc.goalX = cos(ang) * 6.2f
+                npc.goalZ = sin(ang) * 6.2f
+                npc.behavior = NpcBehavior.FOUNTAIN_LOOP
+            }
+            roll < 0.66f -> {
+                val fb = MallWorld.flowerBeds.random()
+                npc.goalX = fb.x + (Random.nextFloat() - 0.5f) * (fb.w + 2.5f)
+                npc.goalZ = fb.z + (if (Random.nextBoolean()) fb.d * 0.5f + 1.4f else -(fb.d * 0.5f + 1.4f))
+                npc.behavior = NpcBehavior.SELFIE
+            }
+            else -> {
+                val n = MallWorld.navNodes.random()
+                npc.goalX = n.x
+                npc.goalZ = n.z
+                npc.behavior = NpcBehavior.STROLLING
+            }
+        }
+    }
+
+    /**
+     * Smart tactical Guards using BFS navigation, line-of-sight suspicion meters,
+     * decoy/alarm investigation, and fair pursuit cooldowns.
+     */
+    private fun updateBots(dt: Float) {
+        var highestSuspicion = 0f
+        for (bot in bots) {
+            if (bot.bubbleTimer > 0f) bot.bubbleTimer -= dt
+            if (bot.actionCooldown > 0f) bot.actionCooldown -= dt
+            if (bot.investigateTimer > 0f) bot.investigateTimer -= dt
+            if (bot.state == ActorState.ESCAPED) continue
+
+            if (bot.stunTimer > 0f) {
+                bot.stunTimer -= dt
+                bot.speedNorm = 0f
+                continue
+            }
+
+            if (bot.state == ActorState.JAILED) {
+                if (bot.actionCooldown <= 0f) {
+                    bot.state = ActorState.ROAMING
+                    bot.x = -12f
+                    bot.z = 22f
+                    bot.lastBubble = "Busted out!"
+                    bot.bubbleTimer = 3f
+                }
+                continue
+            }
+
+            if (bot.isCop) {
+                val pDist = hypot(playerX - bot.x, playerZ - bot.z)
+                val canSeePlayer = playerRole == MatchRole.BOOTLEGGER &&
+                    playerState == ActorState.ROAMING &&
+                    pDist < 17f &&
+                    MallWorld.hasLineOfSight(bot.x, bot.z, playerX, playerZ)
+
+                if (canSeePlayer) {
+                    val stealthMult = when {
+                        isDisguised && isBlending -> 0.16f
+                        isDisguised -> 0.42f
+                        isBlending -> 0.30f
+                        else -> 1.0f
+                    }
+                    val rate = when {
+                        carryingItem != null && carryingFake == null -> 46f
+                        isSprinting -> 34f
+                        !playerGrounded -> 28f
+                        else -> 6f
+                    } * stealthMult * (1f - (pDist / 22f).coerceIn(0f, 0.7f))
+                    bot.suspicionOnPlayer = (bot.suspicionOnPlayer + rate * dt).coerceIn(0f, 100f)
+                } else {
+                    bot.suspicionOnPlayer = (bot.suspicionOnPlayer - 14f * dt).coerceAtLeast(0f)
+                }
+                if (bot.suspicionOnPlayer > highestSuspicion) highestSuspicion = bot.suspicionOnPlayer
+
+                // Decide Guard goal: chase high-suspicion player > investigate alarm/decoy > patrol vaults
+                val chasingPlayer = canSeePlayer && bot.suspicionOnPlayer >= 55f
+                if (chasingPlayer) {
+                    bot.goalX = playerX
+                    bot.goalZ = playerZ
+                } else if (bot.investigateTimer <= 0f && hypot(bot.goalX - bot.x, bot.goalZ - bot.z) < 2.2f) {
+                    val exposed = vaults.firstOrNull { it.alarmTriggered && it.state != VaultState.EXPOSED }
+                    val vSpot = exposed?.spot ?: MallWorld.vaultSpots.random()
+                    bot.goalX = vSpot.x
+                    bot.goalZ = vSpot.z
+                }
+
+                val spd = when {
+                    chasingPlayer -> 5.8f
+                    bot.investigateTimer > 0f -> 5.3f
+                    else -> 4.3f
+                }
+                moveBotAlongGraph(bot, spd, dt)
+
+                if (playerRole == MatchRole.BOOTLEGGER && playerState == ActorState.ROAMING && bot.actionCooldown <= 0f) {
+                    if (pDist < 2.5f && playerY < 1.0f && (bot.suspicionOnPlayer >= 78f || (carryingItem != null && !isDisguised))) {
+                        jailPlayer()
+                        bot.actionCooldown = 14f
+                        bot.suspicionOnPlayer = 0f
+                        bot.lastBubble = "Freeze! Caught ya!"
+                        bot.bubbleTimer = 3f
+                    }
+                }
+            } else {
+                // Smarter Bot Bootleggers routing across wings & courtyard
+                val goalDist = hypot(bot.goalX - bot.x, bot.goalZ - bot.z)
+                if (goalDist < 2.2f && bot.actionCooldown <= 0f) {
+                    val realVault = vaults.firstOrNull { it.state == VaultState.REAL && hypot(it.spot.x - bot.x, it.spot.z - bot.z) < 3.6f }
+                        ?: vaults.filter { it.state == VaultState.REAL }.randomOrNull()
+                    if (bot.carryingRealType == null && realVault != null && Random.nextFloat() < 0.45f) {
+                        bot.carryingRealType = realVault.spot.itemType
+                        bot.carryingFake = false
+                        val fit = MallWorld.fittingRooms.random()
+                        bot.goalX = fit.x
+                        bot.goalZ = fit.z
+                        bot.actionCooldown = 4.5f
+                    } else if (bot.carryingRealType != null && !bot.carryingFake) {
+                        bot.carryingFake = true
+                        val targetVault = vaults.filter { it.state == VaultState.REAL }.randomOrNull()
+                        if (targetVault != null) {
+                            bot.goalX = targetVault.spot.x
+                            bot.goalZ = targetVault.spot.z
+                        }
+                        bot.actionCooldown = 4.5f
+                    } else if (bot.carryingFake && realVault != null) {
+                        val res = ForgeryBitmapHelper.renderForgery(
+                            realVault.spot.itemType,
+                            listOf(
+                                ForgeryStroke(
+                                    listOf(0.2f to 0.5f, 0.45f to 0.3f, 0.72f to 0.62f, 0.32f to 0.65f),
+                                    android.graphics.Color.parseColor("#2CE5A7"),
+                                    0.06f,
+                                    BrushStyle.SHARPIE
+                                )
+                            ),
+                            listOf(ForgerySticker("😂", 0.52f, 0.48f))
+                        )
+                        realVault.state = VaultState.SWAPPED
+                        realVault.thiefId = bot.id
+                        realVault.forgeryGrade = res.grade
+                        realVault.forgeryTitle = "${bot.name}'s ${res.title}"
+                        realVault.matchScore = res.matchScore
+                        realVault.fakeBitmap = res.bitmap
+                        realVault.fakeBase64 = res.base64Jpeg
+                        realVault.textureDirty = true
+                        onVaultChanged?.invoke(realVault)
+                        bot.carryingRealType = null
+                        bot.carryingFake = false
+                        bot.actionCooldown = 10f
+                        bot.lastBubble = "Swap clean!"
+                        bot.bubbleTimer = 2.5f
+                        statusFeed = "${bot.name} swapped ${realVault.spot.label}!"
+                    } else {
+                        val node = MallWorld.navNodes.random()
+                        bot.goalX = node.x
+                        bot.goalZ = node.z
+                        bot.actionCooldown = 2.0f
+                    }
+                }
+                moveBotAlongGraph(bot, 3.85f, dt)
+            }
+        }
+        maxPlayerSuspicion = highestSuspicion
+    }
+
+    private fun moveBotAlongGraph(bot: SimBot, spd: Float, dt: Float) {
+        val (hopX, hopZ) = MallWorld.nextWaypointToward(bot.x, bot.z, bot.goalX, bot.goalZ)
+        val dx = hopX - bot.x
+        val dz = hopZ - bot.z
+        val d = hypot(dx, dz).coerceAtLeast(0.01f)
+        val desVx = if (d > 0.35f) (dx / d) * spd else 0f
+        val desVz = if (d > 0.35f) (dz / d) * spd else 0f
+        val blend = 1f - kotlin.math.exp(-6.5f * dt)
+        bot.vx += (desVx - bot.vx) * blend
+        bot.vz += (desVz - bot.vz) * blend
+        val (rx, rz) = MallWorld.resolveCollision(bot.x + bot.vx * dt, bot.z + bot.vz * dt, 0.50f)
+        bot.x = rx
+        bot.z = rz
+
+        bot.stuckTimer += dt
+        if (bot.stuckTimer >= 2.0f) {
+            if (hypot(bot.x - bot.lastCheckX, bot.z - bot.lastCheckZ) < 0.7f) {
+                val n = MallWorld.navNodes.random()
+                bot.goalX = n.x
+                bot.goalZ = n.z
+            }
+            bot.lastCheckX = bot.x
+            bot.lastCheckZ = bot.z
+            bot.stuckTimer = 0f
+        }
+
+        val curSpd = hypot(bot.vx, bot.vz)
+        bot.speedNorm = (curSpd / 5.0f).coerceIn(0f, 1.15f)
+        if (curSpd > 0.22f) {
+            val targetYaw = atan2(-bot.vx, -bot.vz)
+            bot.yaw = normalizeAngle(bot.yaw + normalizeAngle(targetYaw - bot.yaw) * (1f - kotlin.math.exp(-8f * dt)))
+            bot.walkPhase += dt * (2.5f + curSpd * 1.5f)
+        }
+    }
+
     private fun resolveCharacterSeparations(dt: Float) {
         val playerRadius = 0.48f
         val npcRadius = 0.38f
 
-        // Player vs NPCs (gentle crowd jostling)
         if (playerState != ActorState.JAILED && playerY < 1.2f) {
             for (npc in npcs) {
+                if (npc.isSitting) continue
                 val dx = playerX - npc.x
                 val dz = playerZ - npc.z
                 val minD = playerRadius + npcRadius
@@ -524,18 +967,16 @@ class GameSimulation(
                     val nx = dx / d
                     val nz = dz / d
                     val pen = minD - d
-                    // Push player slightly, shove shopper more noticeably
-                    playerX += nx * pen * 0.32f
-                    playerZ += nz * pen * 0.32f
-                    npc.x -= nx * pen * 0.68f
-                    npc.z -= nz * pen * 0.68f
-                    npc.vx -= nx * (pen * 4.5f + hypot(playerVx, playerVz) * 0.28f) * dt * 8f
-                    npc.vz -= nz * (pen * 4.5f + hypot(playerVx, playerVz) * 0.28f) * dt * 8f
+                    playerX += nx * pen * 0.30f
+                    playerZ += nz * pen * 0.30f
+                    npc.x -= nx * pen * 0.70f
+                    npc.z -= nz * pen * 0.70f
+                    npc.vx -= nx * (pen * 4.5f + hypot(playerVx, playerVz) * 0.25f) * dt * 8f
+                    npc.vz -= nz * (pen * 4.5f + hypot(playerVx, playerVz) * 0.25f) * dt * 8f
                 }
             }
         }
 
-        // Player vs Bots
         if (playerState != ActorState.JAILED && playerY < 1.3f) {
             for (bot in bots) {
                 if (bot.state == ActorState.ESCAPED || bot.state == ActorState.JAILED) continue
@@ -552,13 +993,10 @@ class GameSimulation(
                     playerZ += nz * pen * 0.5f
                     bot.x -= nx * pen * 0.5f
                     bot.z -= nz * pen * 0.5f
-                    bot.vx -= nx * 1.8f
-                    bot.vz -= nz * 1.8f
                 }
             }
         }
 
-        // NPC vs nearby NPC separation (keeps crowds natural and unstacked)
         val nCount = npcs.size
         for (i in 0 until nCount) {
             val a = npcs[i]
@@ -587,12 +1025,14 @@ class GameSimulation(
     private fun triggerEventBehavior(event: MallEvent) {
         val focus = MallWorld.vaultSpots.random()
         npcs.forEachIndexed { idx, npc ->
+            npc.isSitting = false
             if (event == MallEvent.FLASH_SALE && idx % 2 == 0) {
-                npc.targetX = focus.x + (Random.nextFloat() - 0.5f) * 6f
-                npc.targetZ = focus.z + (Random.nextFloat() - 0.5f) * 6f
+                npc.goalX = focus.x + (Random.nextFloat() - 0.5f) * 6f
+                npc.goalZ = focus.z + (Random.nextFloat() - 0.5f) * 6f
             } else if (event == MallEvent.SELFIE_WALL && idx % 2 == 0) {
-                npc.targetX = (Random.nextFloat() - 0.5f) * 8f
-                npc.targetZ = (Random.nextFloat() - 0.5f) * 8f
+                val ang = Random.nextFloat() * 6.28f
+                npc.goalX = cos(ang) * 7.5f
+                npc.goalZ = sin(ang) * 7.5f
                 npc.behavior = NpcBehavior.SELFIE
             }
         }
@@ -608,222 +1048,26 @@ class GameSimulation(
 
         for (npc in npcs) {
             val dist = hypot(npc.x - originX, npc.z - originZ)
-            if (dist < 22f) {
+            if (dist < 24f) {
+                npc.isSitting = false
                 npc.behavior = if (Random.nextBoolean()) NpcBehavior.PANIC_RECORDING else NpcBehavior.STAMPEDE
                 npc.panicTimer = 8f + Random.nextFloat() * 4f
-                val awayX = (npc.x - originX) / (dist.coerceAtLeast(0.5f))
-                val awayZ = (npc.z - originZ) / (dist.coerceAtLeast(0.5f))
-                // Physical knockback shockwave impulse!
-                val impulse = ((1f - dist / 22f) * 7.5f).coerceAtLeast(2.0f)
+                val awayX = (npc.x - originX) / dist.coerceAtLeast(0.5f)
+                val awayZ = (npc.z - originZ) / dist.coerceAtLeast(0.5f)
+                val impulse = ((1f - dist / 24f) * 7.5f).coerceAtLeast(2.0f)
                 npc.vx += awayX * impulse
                 npc.vz += awayZ * impulse
-                npc.targetX = (npc.x + awayX * 14f).coerceIn(-23f, 23f)
-                npc.targetZ = (npc.z + awayZ * 14f).coerceIn(-23f, 23f)
+                npc.goalX = (npc.x + awayX * 16f).coerceIn(-35f, 35f)
+                npc.goalZ = (npc.z + awayZ * 16f).coerceIn(-35f, 35f)
             }
         }
-
         if (strikes >= 3) {
             finishMatch("BOOTLEGGERS", "3 WRONG ARRESTS — LAWSUIT WIN!")
         }
     }
 
-    private fun updateNpcs(dt: Float) {
-        for (npc in npcs) {
-            if (npc.panicTimer > 0f) {
-                npc.panicTimer -= dt
-                npc.flashCooldown -= dt
-                if (npc.flashCooldown <= 0f) {
-                    npc.isFlashing = npc.behavior == NpcBehavior.PANIC_RECORDING
-                    npc.flashCooldown = 0.35f + Random.nextFloat() * 0.45f
-                } else if (npc.flashCooldown < 0.2f) {
-                    npc.isFlashing = false
-                }
-                if (npc.panicTimer <= 0f) {
-                    npc.behavior = NpcBehavior.BROWSING
-                    npc.isFlashing = false
-                }
-            } else {
-                npc.isFlashing = npc.behavior == NpcBehavior.SELFIE && (sin(npc.walkPhase * 2f) > 0.96f)
-            }
-
-            val spd = if (npc.behavior == NpcBehavior.STAMPEDE) npc.speed * 2.4f else npc.speed
-            val dx = npc.targetX - npc.x
-            val dz = npc.targetZ - npc.z
-            val d = hypot(dx, dz)
-            val desVx: Float
-            val desVz: Float
-            if (d < 1.1f) {
-                val wp = MallWorld.patrolWaypoints[Random.nextInt(MallWorld.patrolWaypoints.size)]
-                npc.targetX = wp.first + (Random.nextFloat() - 0.5f) * 6f
-                npc.targetZ = wp.second + (Random.nextFloat() - 0.5f) * 6f
-                desVx = 0f
-                desVz = 0f
-            } else {
-                desVx = (dx / d) * spd
-                desVz = (dz / d) * spd
-            }
-
-            // Velocity smoothing preserves radial knockback impulses!
-            val blend = 1f - kotlin.math.exp(-4.5f * dt)
-            npc.vx += (desVx - npc.vx) * blend
-            npc.vz += (desVz - npc.vz) * blend
-
-            val (rx, rz) = MallWorld.resolveCollision(npc.x + npc.vx * dt, npc.z + npc.vz * dt, 0.40f)
-            npc.x = rx
-            npc.z = rz
-            val curSpd = hypot(npc.vx, npc.vz)
-            npc.speedNorm = (curSpd / 4.2f).coerceIn(0f, 1.2f)
-            if (curSpd > 0.22f) {
-                val targetYaw = atan2(-npc.vx, -npc.vz)
-                npc.yaw = normalizeAngle(npc.yaw + normalizeAngle(targetYaw - npc.yaw) * (1f - kotlin.math.exp(-7f * dt)))
-                npc.walkPhase += dt * (2.2f + curSpd * 1.65f)
-            } else {
-                npc.walkPhase += dt * 1.2f
-            }
-        }
-    }
-
-    private fun updateBots(dt: Float) {
-        for (bot in bots) {
-            if (bot.bubbleTimer > 0f) bot.bubbleTimer -= dt
-            if (bot.actionCooldown > 0f) bot.actionCooldown -= dt
-            if (bot.state == ActorState.ESCAPED) continue
-
-            if (bot.state == ActorState.JAILED) {
-                if (bot.actionCooldown <= 0f) {
-                    bot.state = ActorState.ROAMING
-                    bot.x = -12f
-                    bot.z = 12f
-                    bot.lastBubble = "Busted out!"
-                    bot.bubbleTimer = 3f
-                }
-                continue
-            }
-
-            if (bot.isCop) {
-                val spd = 4.6f
-                val dx = bot.targetX - bot.x
-                val dz = bot.targetZ - bot.z
-                val d = hypot(dx, dz)
-                val desVx: Float
-                val desVz: Float
-                if (d < 1.3f) {
-                    val vSpot = MallWorld.vaultSpots.random()
-                    bot.targetX = vSpot.x + (Random.nextFloat() - 0.5f) * 3f
-                    bot.targetZ = vSpot.z + (Random.nextFloat() - 0.5f) * 3f
-                    desVx = 0f
-                    desVz = 0f
-                } else {
-                    desVx = (dx / d) * spd
-                    desVz = (dz / d) * spd
-                }
-                val blend = 1f - kotlin.math.exp(-6.5f * dt)
-                bot.vx += (desVx - bot.vx) * blend
-                bot.vz += (desVz - bot.vz) * blend
-                val (rx, rz) = MallWorld.resolveCollision(bot.x + bot.vx * dt, bot.z + bot.vz * dt, 0.52f)
-                bot.x = rx; bot.z = rz
-                val curSpd = hypot(bot.vx, bot.vz)
-                bot.speedNorm = (curSpd / 5f).coerceIn(0f, 1.1f)
-                if (curSpd > 0.2f) {
-                    val targetYaw = atan2(-bot.vx, -bot.vz)
-                    bot.yaw = normalizeAngle(bot.yaw + normalizeAngle(targetYaw - bot.yaw) * (1f - kotlin.math.exp(-8f * dt)))
-                    bot.walkPhase += dt * 4f
-                }
-
-                if (playerRole == MatchRole.BOOTLEGGER && playerState == ActorState.ROAMING && !isBlending && bot.actionCooldown <= 0f) {
-                    val pDist = hypot(playerX - bot.x, playerZ - bot.z)
-                    if (pDist < 2.6f && playerY < 1.0f && (carryingItem != null || isSprinting)) {
-                        jailPlayer()
-                        bot.actionCooldown = 12f
-                        bot.lastBubble = "Freeze! Caught ya!"
-                        bot.bubbleTimer = 3f
-                    }
-                }
-                if (strikes < 2 && bot.actionCooldown <= 0f && Random.nextFloat() < dt * 0.015f) {
-                    bot.actionCooldown = 18f
-                    bot.lastBubble = "Hey, stop right there!"
-                    bot.bubbleTimer = 3f
-                    triggerPanicStampede(bot.x, bot.z, "${bot.name} tackled an innocent shopper!")
-                }
-            } else {
-                val spd = 3.7f
-                val dx = bot.targetX - bot.x
-                val dz = bot.targetZ - bot.z
-                val d = hypot(dx, dz)
-                var desVx = 0f
-                var desVz = 0f
-                if (d < 1.4f && bot.actionCooldown <= 0f) {
-                    val realVault = vaults.firstOrNull { it.state == VaultState.REAL }
-                    if (bot.carryingRealType == null && realVault != null && Random.nextFloat() < 0.35f) {
-                        bot.carryingRealType = realVault.spot.itemType
-                        bot.carryingFake = false
-                        val fit = MallWorld.fittingRooms.random()
-                        bot.targetX = fit.x
-                        bot.targetZ = fit.z
-                        bot.actionCooldown = 4f
-                    } else if (bot.carryingRealType != null && !bot.carryingFake) {
-                        bot.carryingFake = true
-                        val targetVault = vaults.firstOrNull { it.state == VaultState.REAL }
-                        if (targetVault != null) {
-                            bot.targetX = targetVault.spot.x
-                            bot.targetZ = targetVault.spot.z
-                        }
-                        bot.actionCooldown = 5f
-                    } else if (bot.carryingFake && realVault != null) {
-                        val res = ForgeryBitmapHelper.renderForgery(
-                            realVault.spot.itemType,
-                            listOf(
-                                ForgeryStroke(
-                                    listOf(0.2f to 0.5f, 0.45f to 0.3f, 0.72f to 0.62f, 0.32f to 0.65f),
-                                    android.graphics.Color.parseColor("#2CE5A7"),
-                                    0.06f,
-                                    BrushStyle.SHARPIE
-                                )
-                            ),
-                            listOf(ForgerySticker("😂", 0.52f, 0.48f))
-                        )
-                        realVault.state = VaultState.SWAPPED
-                        realVault.thiefId = bot.id
-                        realVault.forgeryGrade = res.grade
-                        realVault.forgeryTitle = "${bot.name}'s ${res.title}"
-                        realVault.matchScore = res.matchScore
-                        realVault.fakeBitmap = res.bitmap
-                        realVault.fakeBase64 = res.base64Jpeg
-                        realVault.textureDirty = true
-                        bot.carryingRealType = null
-                        bot.carryingFake = false
-                        bot.actionCooldown = 9f
-                        bot.lastBubble = "Fake placed!"
-                        bot.bubbleTimer = 2.5f
-                        statusFeed = "${bot.name} swapped ${realVault.spot.label} with a fake."
-                    } else {
-                        val wp = MallWorld.patrolWaypoints.random()
-                        bot.targetX = wp.first
-                        bot.targetZ = wp.second
-                        bot.actionCooldown = 2f
-                    }
-                } else if (d > 0.25f) {
-                    desVx = (dx / d) * spd
-                    desVz = (dz / d) * spd
-                }
-                val blend = 1f - kotlin.math.exp(-6.5f * dt)
-                bot.vx += (desVx - bot.vx) * blend
-                bot.vz += (desVz - bot.vz) * blend
-                val (rx, rz) = MallWorld.resolveCollision(bot.x + bot.vx * dt, bot.z + bot.vz * dt, 0.48f)
-                bot.x = rx; bot.z = rz
-                val curSpd = hypot(bot.vx, bot.vz)
-                bot.speedNorm = (curSpd / 4.2f).coerceIn(0f, 1.15f)
-                if (curSpd > 0.22f) {
-                    val targetYaw = atan2(-bot.vx, -bot.vz)
-                    bot.yaw = normalizeAngle(bot.yaw + normalizeAngle(targetYaw - bot.yaw) * (1f - kotlin.math.exp(-8f * dt)))
-                    bot.walkPhase += dt * (2.5f + curSpd * 1.6f)
-                }
-            }
-        }
-    }
-
     private fun updateContextAction() {
-        if (playerState == ActorState.JAILED || playerState == ActorState.DRAWING) {
+        if (playerState == ActorState.JAILED || playerState == ActorState.DRAWING || unlockState != null) {
             lastContext = ContextAction()
             return
         }
@@ -832,7 +1076,7 @@ class GameSimulation(
             val swapped = vaults.count { it.state == VaultState.SWAPPED || it.state == VaultState.EXPOSED }
             if (activeEvent == MallEvent.LOCKDOWN || swapped >= 3 || carryingFake != null) {
                 for (gate in MallWorld.exitGates) {
-                    if (hypot(playerX - gate.x, playerZ - gate.z) < 4.2f) {
+                    if (hypot(playerX - gate.x, playerZ - gate.z) < 4.5f) {
                         lastContext = ContextAction(ContextActionType.EXTRACT, gate.id, "ESCAPE MALL")
                         return
                     }
@@ -840,7 +1084,7 @@ class GameSimulation(
             }
             if (carryingItem != null && carryingFake == null) {
                 for (fit in MallWorld.fittingRooms) {
-                    if (hypot(playerX - fit.x, playerZ - fit.z) < 3.8f) {
+                    if (hypot(playerX - fit.x, playerZ - fit.z) < 4.0f) {
                         lastContext = ContextAction(ContextActionType.DRAW_FAKE, fit.id, "DRAW FAKE")
                         return
                     }
@@ -848,9 +1092,9 @@ class GameSimulation(
             }
             if (carryingFake != null) {
                 val targetVault = vaults.firstOrNull {
-                    it.spot.id == carryingVaultId && hypot(playerX - it.spot.x, playerZ - it.spot.z) < 4.4f
+                    it.spot.id == carryingVaultId && hypot(playerX - it.spot.x, playerZ - it.spot.z) < 4.6f
                 } ?: vaults.firstOrNull {
-                    it.state == VaultState.REAL && hypot(playerX - it.spot.x, playerZ - it.spot.z) < 4.4f
+                    it.state == VaultState.REAL && hypot(playerX - it.spot.x, playerZ - it.spot.z) < 4.6f
                 }
                 if (targetVault != null) {
                     lastContext = ContextAction(ContextActionType.SWAP_FAKE, targetVault.spot.id, "SWAP FAKE")
@@ -859,30 +1103,32 @@ class GameSimulation(
             }
             if (carryingItem == null) {
                 val realVault = vaults.firstOrNull {
-                    it.state == VaultState.REAL && hypot(playerX - it.spot.x, playerZ - it.spot.z) < 4.4f
+                    it.state == VaultState.REAL && hypot(playerX - it.spot.x, playerZ - it.spot.z) < 4.6f
                 }
                 if (realVault != null) {
-                    lastContext = ContextAction(ContextActionType.STEAL, realVault.spot.id, "STEAL ${realVault.spot.itemType.priceLabel}")
+                    val price = "$${realVault.spot.valueDollars / 1000}K"
+                    val lockTag = if (realVault.spot.rarity.lockRings > 0) "CRACK" else "STEAL"
+                    lastContext = ContextAction(ContextActionType.STEAL, realVault.spot.id, "$lockTag $price")
                     return
                 }
             }
-            val jailedBot = bots.firstOrNull { it.state == ActorState.JAILED && hypot(playerX - it.x, playerZ - it.z) < 4.5f }
+            val jailedBot = bots.firstOrNull { it.state == ActorState.JAILED && hypot(playerX - it.x, playerZ - it.z) < 4.8f }
             if (jailedBot != null) {
                 lastContext = ContextAction(ContextActionType.RESCUE, jailedBot.id, "RESCUE ${jailedBot.name}")
                 return
             }
         } else {
-            val nearVault = vaults.firstOrNull { hypot(playerX - it.spot.x, playerZ - it.spot.z) < 4.2f && it.state == VaultState.SWAPPED }
+            val nearVault = vaults.firstOrNull { hypot(playerX - it.spot.x, playerZ - it.spot.z) < 4.5f && it.state == VaultState.SWAPPED }
             if (nearVault != null) {
                 lastContext = ContextAction(ContextActionType.INSPECT_CASE, nearVault.spot.id, "INSPECT CASE")
                 return
             }
-            val nearBot = bots.firstOrNull { !it.isCop && it.state != ActorState.JAILED && hypot(playerX - it.x, playerZ - it.z) < 3.4f }
+            val nearBot = bots.firstOrNull { !it.isCop && it.state != ActorState.JAILED && hypot(playerX - it.x, playerZ - it.z) < 3.6f }
             if (nearBot != null) {
                 lastContext = ContextAction(ContextActionType.ARREST, nearBot.id, "ARREST ${nearBot.name}")
                 return
             }
-            val nearNpc = npcs.firstOrNull { hypot(playerX - it.x, playerZ - it.z) < 2.8f }
+            val nearNpc = npcs.firstOrNull { hypot(playerX - it.x, playerZ - it.z) < 3.0f }
             if (nearNpc != null) {
                 lastContext = ContextAction(ContextActionType.ARREST, "npc_${nearNpc.id}", "ARREST SHOPPER")
                 return
@@ -896,12 +1142,20 @@ class GameSimulation(
         when (action.type) {
             ContextActionType.STEAL -> {
                 val vault = vaults.firstOrNull { it.spot.id == action.targetId } ?: return
-                vault.state = VaultState.STOLEN_EMPTY
-                carryingVaultId = vault.spot.id
-                carryingItem = vault.spot.itemType
-                isBlending = false
-                audio?.playVaultSteal()
-                statusFeed = "Stole ${vault.spot.label}. Head to a fitting room."
+                if (vault.spot.rarity.lockRings > 0) {
+                    unlockState = AlarmUnlockState(
+                        vaultId = vault.spot.id,
+                        itemLabel = vault.spot.label,
+                        rarity = vault.spot.rarity,
+                        ringsTotal = vault.spot.rarity.lockRings,
+                        targetStart = Random.nextFloat() * 4.5f,
+                        targetWidth = if (vault.spot.rarity == ItemRarity.LEGENDARY) 0.72f else 0.98f,
+                        speed = if (vault.spot.rarity == ItemRarity.LEGENDARY) 3.7f else 2.9f
+                    )
+                    audio?.playQuickChatPing()
+                } else {
+                    completeSteal(vault)
+                }
             }
             ContextActionType.DRAW_FAKE -> {
                 val item = carryingItem ?: return
@@ -920,16 +1174,21 @@ class GameSimulation(
                 vault.fakeBitmap = fake.bitmap
                 vault.fakeBase64 = fake.base64Jpeg
                 vault.textureDirty = true
+                onVaultChanged?.invoke(vault)
                 carryingItem = null
+                carryingItemId = ""
+                carryingItemLabel = ""
                 carryingFake = null
                 carryingVaultId = ""
                 swapsByPlayer += 1
+                totalLootValue += vault.spot.valueDollars
                 audio?.playSwapSuccess()
-                statusFeed = "Swapped (${fake.grade}). Blend in and reach an exit."
+                statusFeed = "Swapped ${vault.spot.label} (${fake.grade})!"
             }
             ContextActionType.INSPECT_CASE -> {
                 val vault = vaults.firstOrNull { it.spot.id == action.targetId } ?: return
                 vault.state = VaultState.EXPOSED
+                onVaultChanged?.invoke(vault)
                 inspectingVault = vault
                 audio?.playShutterBurst()
                 statusFeed = "Exposed fake: ${vault.forgeryGrade}."
@@ -952,17 +1211,79 @@ class GameSimulation(
                 val bot = bots.firstOrNull { it.id == action.targetId } ?: return
                 bot.state = ActorState.ROAMING
                 bot.x = -12f
-                bot.z = 12f
+                bot.z = 22f
                 audio?.playJailbreakEscape()
                 statusFeed = "Rescued ${bot.name} from Security."
             }
             ContextActionType.EXTRACT -> {
                 escapedByPlayer = true
                 playerState = ActorState.ESCAPED
-                finishMatch("BOOTLEGGERS", "Clean extraction with the loot!")
+                finishMatch("BOOTLEGGERS", "Clean extraction with $$${totalLootValue / 1000}K loot!")
             }
             ContextActionType.NONE -> Unit
         }
+    }
+
+    fun tapUnlockSweetSpot() {
+        val lock = unlockState ?: return
+        val vault = vaults.firstOrNull { it.spot.id == lock.vaultId } ?: run {
+            unlockState = null
+            return
+        }
+        val twoPi = 2f * PI.toFloat()
+        val end = lock.targetStart + lock.targetWidth
+        val a = lock.needleAngle
+        val hit = if (end <= twoPi) {
+            a in lock.targetStart..end
+        } else {
+            a >= lock.targetStart || a <= (end - twoPi)
+        }
+        if (hit) {
+            lock.ringsCleared += 1
+            audio?.playLockpickClick(true)
+            if (lock.ringsCleared >= lock.ringsTotal) {
+                unlockState = null
+                completeSteal(vault)
+            } else {
+                lock.targetStart = Random.nextFloat() * 4.8f
+                lock.speed += 0.55f
+            }
+        } else {
+            // Missed timing ring -> silent alarm ping straight to Guards!
+            audio?.playLockpickClick(false)
+            vault.alarmTriggered = true
+            alarmActiveTimer = 10f
+            alarmX = vault.spot.x
+            alarmZ = vault.spot.z
+            onAlarmTriggered?.invoke(true, alarmX, alarmZ)
+            for (bot in bots) {
+                if (bot.isCop) {
+                    bot.goalX = alarmX
+                    bot.goalZ = alarmZ
+                    bot.investigateTimer = 11f
+                    bot.lastBubble = "Alarm tripped!"
+                    bot.bubbleTimer = 3f
+                }
+            }
+            statusFeed = "ALARM TRIPPED at ${vault.spot.label}! Guards incoming!"
+            unlockState = null
+        }
+    }
+
+    fun cancelUnlock() {
+        unlockState = null
+    }
+
+    private fun completeSteal(vault: SimVault) {
+        vault.state = VaultState.STOLEN_EMPTY
+        onVaultChanged?.invoke(vault)
+        carryingVaultId = vault.spot.id
+        carryingItem = vault.spot.itemType
+        carryingItemId = vault.spot.itemId
+        carryingItemLabel = vault.spot.label
+        isBlending = false
+        audio?.playVaultSteal()
+        statusFeed = "Stole ${vault.spot.label}! Head to a Fitting Room."
     }
 
     fun submitForgery(result: ForgeryResult) {
@@ -979,7 +1300,7 @@ class GameSimulation(
         isBlending = !isBlending
         if (isBlending) isSprinting = false
         audio?.playBlendToggle(isBlending)
-        statusFeed = if (isBlending) "Blending with crowd shoppers." else "Full speed restored."
+        statusFeed = if (isBlending) "Blending smoothly with shoppers." else "Full speed restored."
     }
 
     fun jailPlayer() {
@@ -998,7 +1319,7 @@ class GameSimulation(
     fun completeJailbreak() {
         playerState = ActorState.ROAMING
         playerX = -12.2f
-        playerZ = 12.2f
+        playerZ = 22.0f
         speedBoostTimer = 3.5f
         jailbreaksByPlayer += 1
         audio?.playJailbreakEscape()
@@ -1017,13 +1338,13 @@ class GameSimulation(
 
     private fun checkEndConditions() {
         val swapped = vaults.count { it.state == VaultState.SWAPPED || it.state == VaultState.EXPOSED }
-        if (swapped >= 4 && playerRole == MatchRole.BOOTLEGGER && playerState == ActorState.ESCAPED) {
-            finishMatch("BOOTLEGGERS", "Heist complete — 4+ fakes swapped!")
+        if (swapped >= 5 && playerRole == MatchRole.BOOTLEGGER && playerState == ActorState.ESCAPED) {
+            finishMatch("BOOTLEGGERS", "Grand heist complete — $swapped vaults swapped!")
         } else if (timeRemaining <= 0f) {
-            if (swapped >= 3) {
-                finishMatch("BOOTLEGGERS", "Time up — Bootleggers stole $swapped vaults.")
+            if (swapped >= 4) {
+                finishMatch("BOOTLEGGERS", "Time up — Bootleggers swapped $swapped vaults.")
             } else {
-                finishMatch("MALL_COPS", "Mall secured — guards protected the expo.")
+                finishMatch("MALL_COPS", "Gallery secured — Guards defended the collection.")
             }
         } else if (playerRole == MatchRole.MALL_COP && arrestsByPlayer >= 3) {
             finishMatch("MALL_COPS", "All suspects detained — clean sweep.")
@@ -1061,13 +1382,17 @@ class GameSimulation(
         for (f in MallWorld.fittingRooms) blips.add(RadarBlip(f.x, f.z, "FIT"))
         for (e in MallWorld.exitGates) blips.add(RadarBlip(e.x, e.z, "EXIT"))
         blips.add(RadarBlip(MallWorld.JAIL_X, MallWorld.JAIL_Z, "JAIL"))
-        for (b in bots) {
-            blips.add(RadarBlip(b.x, b.z, if (b.isCop) "COP" else "BOT_THIEF"))
-        }
-        npcs.take(28).forEach { blips.add(RadarBlip(it.x, it.z, "NPC")) }
+        blips.add(RadarBlip(MallWorld.FOUNTAIN_X, MallWorld.FOUNTAIN_Z, "FOUNTAIN"))
+        for (b in bots) blips.add(RadarBlip(b.x, b.z, if (b.isCop) "COP" else "BOT_THIEF"))
+        for (rh in remoteHumans.values) blips.add(RadarBlip(rh.x, rh.z, if (rh.isCop) "COP" else "TEAM"))
+        for (d in decoys) blips.add(RadarBlip(d.x, d.z, "DECOY"))
+        for (pg in pings) blips.add(RadarBlip(pg.x, pg.z, "PING"))
+        npcs.take(30).forEach { blips.add(RadarBlip(it.x, it.z, "NPC")) }
 
-        val bucks = (if (playerWon) 320 else 140) + (swapsByPlayer * 90) + (jailbreaksByPlayer * 75) + (arrestsByPlayer * 110)
-        val rpDelta = (if (playerWon) 45 else 10) + (swapsByPlayer * 14) + (arrestsByPlayer * 18)
+        val canCopy = playerRole == MatchRole.BOOTLEGGER &&
+            npcs.any { it.panicTimer <= 0f && hypot(it.x - playerX, it.z - playerZ) < 4.5f }
+        val bucks = (if (playerWon) 360 else 160) + (swapsByPlayer * 110) + (jailbreaksByPlayer * 80) + (arrestsByPlayer * 120)
+        val rpDelta = (if (playerWon) 50 else 12) + (swapsByPlayer * 15) + (arrestsByPlayer * 20)
 
         return MatchHudState(
             running = !matchFinished,
@@ -1078,22 +1403,33 @@ class GameSimulation(
             totalVaults = vaults.size,
             playerState = playerState,
             isBlending = isBlending,
+            isDisguised = isDisguised,
+            canCopyDisguise = canCopy,
             isSprinting = isSprinting,
             isCrouching = isCrouching,
             isGrounded = playerGrounded,
+            suspicionPercent = maxPlayerSuspicion.toInt().coerceIn(0, 100),
+            decoyCooldownSec = decoyCooldown.toInt(),
+            flareCooldownSec = flareCooldown.toInt(),
+            flashBlindAlpha = flashBlindAlpha,
             carryingItem = carryingItem,
+            carryingItemLabel = carryingItemLabel,
             carryingFake = carryingFake != null,
             activeEvent = activeEvent,
             panicActive = panicTimer > 0f,
             sirenFlash = sirenFlash,
+            activeAlarmX = if (alarmActiveTimer > 0f) alarmX else null,
+            activeAlarmZ = if (alarmActiveTimer > 0f) alarmZ else null,
+            activeEmote = activeEmote,
             contextAction = lastContext,
+            unlockState = unlockState?.copy(),
             statusFeed = statusFeed,
             activeCallout = activeCallout,
             calloutTimer = calloutTimer,
             playerX = playerX,
             playerZ = playerZ,
             playerYaw = playerYaw,
-            noiseRadius = if (isSprinting) 9.5f else if (isBlending) 1.5f else 4.2f,
+            noiseRadius = if (isSprinting) 11f else if (isBlending) 1.5f else 4.5f,
             radarBlips = blips,
             inspectingVault = inspectingVault,
             showForgeryStudioFor = pendingForgeryFor?.second,
@@ -1105,6 +1441,7 @@ class GameSimulation(
             swapsByPlayer = swapsByPlayer,
             jailbreaksByPlayer = jailbreaksByPlayer,
             arrestsByPlayer = arrestsByPlayer,
+            totalLootValue = totalLootValue,
             earnedBucks = bucks,
             rpDelta = rpDelta,
             fakesMade = fakesMadeByPlayer.toList()

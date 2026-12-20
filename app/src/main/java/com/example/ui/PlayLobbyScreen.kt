@@ -131,16 +131,16 @@ fun PlayLobbyScreen(
                         .padding(10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    StatusChip("3RD PERSON", tint = AccentMint)
-                    StatusChip("74+ NPCS", tint = AccentAmber)
-                    StatusChip("6v2 HEIST", tint = AccentBlue)
+                    StatusChip("84+ NPCS", tint = AccentMint)
+                    StatusChip("14 ITEMS", tint = AccentAmber)
+                    StatusChip("CUSTOM TEAMS", tint = AccentBlue)
                 }
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(14.dp)
                 ) {
-                    Text("Grand Atrium Expo", style = MaterialTheme.typography.headlineLarge, color = TextPrimary)
+                    Text("Grand Botanical Gallery", style = MaterialTheme.typography.headlineLarge, color = TextPrimary)
                     Text(
                         "Loadout · $hatName  •  $brushName",
                         style = MaterialTheme.typography.bodyMedium,
@@ -314,9 +314,16 @@ fun SquadRoomLobbyScreen(
     room: MatchRoom?,
     players: List<RoomPlayer>,
     isHost: Boolean,
+    onUpdateRoomConfig: (maxPlayers: Int, guardCount: Int, botBackfill: Boolean) -> Unit,
+    onAssignRole: (targetUid: String, nextRole: MatchRole) -> Unit,
     onStartRoomMatch: () -> Unit,
     onLeaveRoom: () -> Unit
 ) {
+    val maxPlayers = (room?.maxPlayers ?: 6L).toInt().coerceIn(2, 8)
+    val guardCount = (room?.guardCount ?: 2L).toInt().coerceIn(1, (maxPlayers - 1).coerceAtMost(4))
+    val thiefCount = (maxPlayers - guardCount).coerceAtLeast(1)
+    val botBackfill = room?.botBackfill ?: true
+
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -324,13 +331,13 @@ fun SquadRoomLobbyScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
             .displayCutoutPadding()
-            .padding(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Left: 2-Column 8-Slot Squad Grid
+        // Left: Configurable Squad Grid with Role Toggle for Host
         Column(
             modifier = Modifier
-                .weight(1.45f)
+                .weight(1.32f)
                 .fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -356,7 +363,8 @@ fun SquadRoomLobbyScreen(
                     }
                 }
                 Text("Squad Lobby", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
-                StatusChip("${players.size}/8 LIVE", tint = AccentMint)
+                StatusChip("${players.size}/$maxPlayers LIVE", tint = AccentMint)
+                StatusChip("${thiefCount}T vs ${guardCount}G", tint = AccentAmber)
             }
 
             LazyVerticalGrid(
@@ -365,12 +373,18 @@ fun SquadRoomLobbyScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(8) { slot ->
+                items(maxPlayers) { slot ->
                     val p = players.getOrNull(slot)
-                    val isThiefSlot = slot < 6
+                    val isGuardSlot = if (p != null) {
+                        p.role == MatchRole.MALL_COP.name || p.team == "GUARD"
+                    } else {
+                        slot >= thiefCount
+                    }
                     GlassPanel(
                         color = if (p != null) GlassSurfaceHigh else GlassSurface,
-                        borderColor = if (p != null) AccentMint.copy(alpha = 0.45f) else GlassBorder,
+                        borderColor = if (p != null) {
+                            if (isGuardSlot) AccentBlue.copy(alpha = 0.6f) else AccentMint.copy(alpha = 0.55f)
+                        } else GlassBorder,
                         cornerRadius = 14.dp,
                         contentPadding = PaddingValues(10.dp)
                     ) {
@@ -384,69 +398,232 @@ fun SquadRoomLobbyScreen(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
-                                    Icons.Filled.Person,
+                                    if (isGuardSlot) Icons.Filled.LocalPolice else Icons.Filled.Person,
                                     contentDescription = null,
-                                    tint = if (p != null) AccentMint else TextMuted,
+                                    tint = if (p != null) {
+                                        if (isGuardSlot) AccentBlue else AccentMint
+                                    } else TextMuted,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    p?.displayName ?: if (isThiefSlot) "AI Bootlegger" else "AI Mall Cop",
+                                    p?.displayName ?: if (!botBackfill) "Open Slot" else if (isGuardSlot) "AI Guard" else "AI Thief",
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = if (p != null) TextPrimary else TextMuted,
                                     maxLines = 1
                                 )
                             }
-                            StatusChip(
-                                text = p?.role ?: if (isThiefSlot) "THIEF" else "COP",
-                                tint = if (isThiefSlot) AccentAmber else AccentBlue
-                            )
+                            if (p != null && isHost) {
+                                val nextRole = if (isGuardSlot) MatchRole.BOOTLEGGER else MatchRole.MALL_COP
+                                Box(
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onAssignRole(p.userId, nextRole) }
+                                        .padding(horizontal = 4.dp)
+                                        .testTag("toggle_role_${slot}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    StatusChip(
+                                        text = if (isGuardSlot) "GUARD ⇄" else "THIEF ⇄",
+                                        tint = if (isGuardSlot) AccentBlue else AccentMint
+                                    )
+                                }
+                            } else {
+                                StatusChip(
+                                    text = if (isGuardSlot) "GUARD" else "THIEF",
+                                    tint = if (isGuardSlot) AccentBlue else AccentAmber
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Right: Room Code & Launch Panel
+        // Right: Room Code + Host Team Config + Launch
         GlassPanel(
             modifier = Modifier
-                .weight(0.75f)
+                .weight(0.92f)
                 .fillMaxHeight(),
             cornerRadius = 20.dp,
-            contentPadding = PaddingValues(20.dp)
+            contentPadding = PaddingValues(14.dp)
         ) {
             Column(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("ROOM CODE", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        room?.roomCode ?: "----",
-                        fontFamily = DisplayMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.displayLarge,
-                        color = AccentMint
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("ROOM CODE", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                            Text(
+                                room?.roomCode ?: "----",
+                                fontFamily = DisplayMonoFamily,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.headlineLarge,
+                                color = AccentMint
+                            )
+                        }
+                        StatusChip(
+                            text = if (botBackfill) "BOTS ON" else "HUMANS ONLY",
+                            tint = if (botBackfill) AccentMint else AccentAmber
+                        )
+                    }
+
+                    // Quick team presets
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val presets = listOf(Triple("2v4", 6, 2), Triple("2v2", 4, 2), Triple("3v5", 8, 3))
+                        presets.forEach { (label, m, g) ->
+                            val selected = maxPlayers == m && guardCount == g
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) AccentAmber else GlassSurfaceHigh)
+                                    .border(1.dp, if (selected) AccentAmber else GlassBorder, RoundedCornerShape(12.dp))
+                                    .clickable(enabled = isHost) { onUpdateRoomConfig(m, g, botBackfill) }
+                                    .testTag("preset_$label"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    label,
+                                    fontFamily = DisplayMonoFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) OnAccentDark else TextPrimary
+                                )
+                            }
+                        }
+                    }
+
+                    // Stepper rows
+                    LobbyStepperRow(
+                        label = "Team Size",
+                        valueText = "$maxPlayers",
+                        enabled = isHost,
+                        minusTag = "max_players_minus",
+                        plusTag = "max_players_plus",
+                        onMinus = {
+                            val nextMax = (maxPlayers - 1).coerceAtLeast(2)
+                            onUpdateRoomConfig(nextMax, guardCount.coerceAtMost(nextMax - 1), botBackfill)
+                        },
+                        onPlus = {
+                            onUpdateRoomConfig((maxPlayers + 1).coerceAtMost(8), guardCount, botBackfill)
+                        }
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Share this code with friends to join the same heist lobby.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
+                    LobbyStepperRow(
+                        label = "Guards",
+                        valueText = "$guardCount  (${thiefCount} Thieves)",
+                        enabled = isHost,
+                        minusTag = "guards_minus",
+                        plusTag = "guards_plus",
+                        onMinus = {
+                            onUpdateRoomConfig(maxPlayers, (guardCount - 1).coerceAtLeast(1), botBackfill)
+                        },
+                        onPlus = {
+                            onUpdateRoomConfig(maxPlayers, (guardCount + 1).coerceAtMost((maxPlayers - 1).coerceAtMost(4)), botBackfill)
+                        }
                     )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(GlassSurfaceHigh)
+                            .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
+                            .clickable(enabled = isHost) { onUpdateRoomConfig(maxPlayers, guardCount, !botBackfill) }
+                            .padding(horizontal = 12.dp)
+                            .testTag("bot_backfill_toggle"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Backfill Empty Slots with Bots", style = MaterialTheme.typography.bodyMedium, color = TextPrimary, maxLines = 1)
+                        StatusChip(
+                            text = if (botBackfill) "ON" else "OFF",
+                            tint = if (botBackfill) AccentMint else AccentRed
+                        )
+                    }
                 }
 
                 PrimaryPillButton(
-                    text = if (isHost) "LAUNCH HEIST" else "WAITING...",
+                    text = if (isHost) "LAUNCH HEIST" else "WAITING FOR HOST...",
                     icon = Icons.Filled.PlayArrow,
                     enabled = isHost || players.size <= 1,
-                    minHeight = 54.dp,
+                    minHeight = 52.dp,
                     tag = "launch_squad_match_button",
                     modifier = Modifier.fillMaxWidth(),
                     onClick = onStartRoomMatch
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LobbyStepperRow(
+    label: String,
+    valueText: String,
+    enabled: Boolean,
+    minusTag: String,
+    plusTag: String,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(GlassSurfaceHigh)
+            .border(1.dp, GlassBorder, RoundedCornerShape(12.dp))
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = TextSecondary, modifier = Modifier.padding(start = 4.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            IconButton(
+                onClick = onMinus,
+                enabled = enabled,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag(minusTag)
+            ) {
+                Text("−", fontFamily = DisplayMonoFamily, fontWeight = FontWeight.Bold, color = if (enabled) AccentMint else TextMuted)
+            }
+            Text(
+                valueText,
+                fontFamily = DisplayMonoFamily,
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelLarge,
+                color = TextPrimary,
+                maxLines = 1
+            )
+            IconButton(
+                onClick = onPlus,
+                enabled = enabled,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag(plusTag)
+            ) {
+                Text("+", fontFamily = DisplayMonoFamily, fontWeight = FontWeight.Bold, color = if (enabled) AccentMint else TextMuted)
             }
         }
     }

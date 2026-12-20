@@ -182,6 +182,9 @@ fun MatchRecapScreen(
                                 MallItemType.SNEAKER -> R.drawable.img_item_sneaker
                                 MallItemType.HANDBAG -> R.drawable.img_item_handbag
                                 MallItemType.WATCH -> R.drawable.img_item_watch
+                                MallItemType.CROWN -> R.drawable.img_item_watch
+                                MallItemType.PORTRAIT -> R.drawable.img_item_sneaker
+                                MallItemType.VASE -> R.drawable.img_item_handbag
                             }
                             val key = fake.base64Jpeg.take(24)
                             val uploaded = key in publishedIds

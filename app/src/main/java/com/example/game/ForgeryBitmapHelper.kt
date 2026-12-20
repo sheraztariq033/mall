@@ -50,7 +50,6 @@ object ForgeryBitmapHelper {
         }
         canvas.drawRect(0f, 0f, size, size, bgPaint)
 
-        // Subtle grid guide so it feels like a real bootleg workshop
         val gridPaint = Paint().apply {
             color = Color.parseColor("#18000000")
             strokeWidth = 1f
@@ -86,11 +85,9 @@ object ForgeryBitmapHelper {
                 path.close()
                 canvas.drawPath(path, fillPaint)
                 canvas.drawPath(path, strokePaint)
-                // Sole line
                 canvas.drawLine(size * 0.12f, size * 0.64f, size * 0.88f, size * 0.64f, strokePaint)
             }
             MallItemType.HANDBAG -> {
-                // Handle arch
                 canvas.drawArc(
                     RectF(size * 0.30f, size * 0.14f, size * 0.70f, size * 0.48f),
                     180f, 180f, false, strokePaint
@@ -102,7 +99,6 @@ object ForgeryBitmapHelper {
                     RectF(size * 0.20f, size * 0.28f, size * 0.80f, size * 0.58f),
                     0f, 180f, false, strokePaint
                 )
-                // Clasp
                 canvas.drawRect(size * 0.45f, size * 0.52f, size * 0.55f, size * 0.62f, strokePaint)
             }
             MallItemType.WATCH -> {
@@ -111,9 +107,46 @@ object ForgeryBitmapHelper {
                 canvas.drawRoundRect(strap, size * 0.04f, size * 0.04f, strokePaint)
                 canvas.drawCircle(size * 0.50f, size * 0.50f, size * 0.24f, fillPaint)
                 canvas.drawCircle(size * 0.50f, size * 0.50f, size * 0.24f, strokePaint)
-                // Hands
                 canvas.drawLine(size * 0.50f, size * 0.50f, size * 0.50f, size * 0.34f, strokePaint)
                 canvas.drawLine(size * 0.50f, size * 0.50f, size * 0.62f, size * 0.54f, strokePaint)
+            }
+            MallItemType.CROWN -> {
+                path.moveTo(size * 0.16f, size * 0.72f)
+                path.lineTo(size * 0.18f, size * 0.34f)
+                path.lineTo(size * 0.36f, size * 0.52f)
+                path.lineTo(size * 0.50f, size * 0.22f)
+                path.lineTo(size * 0.64f, size * 0.52f)
+                path.lineTo(size * 0.82f, size * 0.34f)
+                path.lineTo(size * 0.84f, size * 0.72f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+                canvas.drawPath(path, strokePaint)
+                canvas.drawLine(size * 0.16f, size * 0.63f, size * 0.84f, size * 0.63f, strokePaint)
+                canvas.drawCircle(size * 0.50f, size * 0.52f, size * 0.04f, strokePaint)
+            }
+            MallItemType.PORTRAIT -> {
+                val frame = RectF(size * 0.18f, size * 0.14f, size * 0.82f, size * 0.86f)
+                canvas.drawRoundRect(frame, size * 0.03f, size * 0.03f, fillPaint)
+                canvas.drawRoundRect(frame, size * 0.03f, size * 0.03f, strokePaint)
+                val inner = RectF(size * 0.26f, size * 0.22f, size * 0.74f, size * 0.78f)
+                canvas.drawRect(inner, strokePaint)
+                canvas.drawCircle(size * 0.50f, size * 0.44f, size * 0.10f, strokePaint)
+                canvas.drawArc(
+                    RectF(size * 0.34f, size * 0.56f, size * 0.66f, size * 0.82f),
+                    180f, 180f, false, strokePaint
+                )
+            }
+            MallItemType.VASE -> {
+                path.moveTo(size * 0.38f, size * 0.16f)
+                path.lineTo(size * 0.62f, size * 0.16f)
+                path.lineTo(size * 0.58f, size * 0.32f)
+                path.quadTo(size * 0.82f, size * 0.48f, size * 0.66f, size * 0.82f)
+                path.lineTo(size * 0.34f, size * 0.82f)
+                path.quadTo(size * 0.18f, size * 0.48f, size * 0.42f, size * 0.32f)
+                path.close()
+                canvas.drawPath(path, fillPaint)
+                canvas.drawPath(path, strokePaint)
+                canvas.drawLine(size * 0.34f, size * 0.56f, size * 0.66f, size * 0.56f, strokePaint)
             }
         }
     }
@@ -186,7 +219,6 @@ object ForgeryBitmapHelper {
             canvas.drawText(st.emoji, st.nx * s, st.ny * s + s * 0.05f, stickerPaint)
         }
 
-        // Comedic score based on effort, distinct colors, and chaos
         val totalPoints = strokes.sumOf { it.points.size }
         val colorCount = strokes.map { it.colorArgb }.distinct().size
         val rawScore = min(98, (totalPoints / 2) + (colorCount * 11) + (stickers.size * 9))
@@ -216,9 +248,23 @@ object ForgeryBitmapHelper {
                 matchScore < 65 -> "Sharpie Crown"
                 else -> "Bling Impostor"
             }
+            MallItemType.CROWN -> when {
+                matchScore < 35 -> "Burger Foil Hat"
+                matchScore < 65 -> "Plastic Tiara"
+                else -> "Royal Knockoff"
+            }
+            MallItemType.PORTRAIT -> when {
+                matchScore < 35 -> "Stickman Louvre"
+                matchScore < 65 -> "Wobbly Warhol"
+                else -> "Fake Masterpiece"
+            }
+            MallItemType.VASE -> when {
+                matchScore < 35 -> "Cursed Soup Jar"
+                matchScore < 65 -> "Dollar Store Urn"
+                else -> "Ming-ish Pottery"
+            }
         }
 
-        // Compress to JPEG Base64 (compact 160x160 for fast Firestore sync)
         val small = Bitmap.createScaledBitmap(bitmap, 160, 160, true)
         val baos = ByteArrayOutputStream()
         small.compress(Bitmap.CompressFormat.JPEG, 68, baos)

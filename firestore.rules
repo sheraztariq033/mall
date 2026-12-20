@@ -20,10 +20,17 @@ service cloud.firestore {
       return tier in ['BRONZE', 'SILVER', 'GOLD', 'PLATINUM', 'DIAMOND', 'MYTHIC'];
     }
     function isValidItemType(t) {
-      return t in ['SNEAKER', 'HANDBAG', 'WATCH'];
+      return t in ['SNEAKER', 'HANDBAG', 'WATCH', 'CROWN', 'PORTRAIT', 'VASE'];
+    }
+    function isValidRarity(r) {
+      return r in ['COMMON', 'RARE', 'EPIC', 'LEGENDARY'];
     }
     function isValidTimestamp(ts) {
       return ts is timestamp && ts <= request.time;
+    }
+    function isPlayerTeam(roomCode, uid, teamName) {
+      return exists(/databases/$(database)/documents/rooms/$(roomCode)/players/$(uid)) &&
+             get(/databases/$(database)/documents/rooms/$(roomCode)/players/$(uid)).data.team == teamName;
     }
 
     function isValidUserProfile(data) {
@@ -92,10 +99,18 @@ service cloud.firestore {
              data.status in ['LOBBY', 'PLAYING', 'RECAP'] &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 8 &&
              data.memberUids[0] is string &&
+             data.maxPlayers is int && data.maxPlayers >= 2 && data.maxPlayers <= 8 &&
+             data.guardCount is int && data.guardCount >= 1 && data.guardCount <= 4 &&
+             data.thiefCount is int && data.thiefCount >= 1 && data.thiefCount <= 7 &&
+             data.botBackfill is bool &&
+             data.mapSeed is int && data.mapSeed >= 0 &&
              data.strikes is int && data.strikes >= 0 && data.strikes <= 3 &&
-             data.swappedCount is int && data.swappedCount >= 0 && data.swappedCount <= 6 &&
+             data.swappedCount is int && data.swappedCount >= 0 && data.swappedCount <= 16 &&
              data.activeEvent in ['NONE', 'FLASH_SALE', 'SELFIE_WALL', 'LOCKDOWN'] &&
              data.winner in ['NONE', 'BOOTLEGGERS', 'MALL_COPS'] &&
+             data.alarmActive is bool &&
+             data.alarmX is number && data.alarmX >= -45 && data.alarmX <= 45 &&
+             data.alarmZ is number && data.alarmZ >= -45 && data.alarmZ <= 45 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -106,13 +121,23 @@ service cloud.firestore {
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 8 &&
              data.memberUids[0] is string &&
              data.role in ['RANDOM', 'BOOTLEGGER', 'MALL_COP'] &&
+             data.team in ['THIEF', 'GUARD'] &&
              data.ready is bool &&
              data.playerState in ['ROAMING', 'BLENDING', 'DRAWING', 'JAILED', 'ESCAPED'] &&
-             data.posX is number && data.posX >= -40 && data.posX <= 40 &&
-             data.posZ is number && data.posZ >= -40 && data.posZ <= 40 &&
+             data.posX is number && data.posX >= -45 && data.posX <= 45 &&
+             data.posZ is number && data.posZ >= -45 && data.posZ <= 45 &&
              data.yaw is number && data.yaw >= -1000 && data.yaw <= 1000 &&
              data.equippedHat is string && data.equippedHat.size() <= 40 &&
-             data.lastCallout is string && data.lastCallout.size() <= 60 &&
+             data.outfitHex is string && data.outfitHex.size() <= 16 &&
+             data.isDisguised is bool &&
+             data.carryingItemId is string && data.carryingItemId.size() <= 40 &&
+             data.carryingFake is bool &&
+             data.emote is string && data.emote.size() <= 20 &&
+             data.pingX is number && data.pingX >= -45 && data.pingX <= 45 &&
+             data.pingZ is number && data.pingZ >= -45 && data.pingZ <= 45 &&
+             data.pingType is string && data.pingType.size() <= 20 &&
+             data.lastHeartbeatMs is int && data.lastHeartbeatMs >= 0 &&
+             data.lastCallout is string && data.lastCallout.size() <= 120 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -121,13 +146,31 @@ service cloud.firestore {
       return data.vaultId is string && isValidId(data.vaultId) &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 8 &&
              data.memberUids[0] is string &&
+             data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 40 &&
              isValidItemType(data.itemType) &&
-             data.vaultStatus in ['REAL', 'SWAPPED', 'EXPOSED'] &&
+             isValidRarity(data.rarity) &&
+             data.vaultStatus in ['REAL', 'STOLEN_EMPTY', 'SWAPPED', 'EXPOSED'] &&
+             data.alarmTriggered is bool &&
              data.thiefUid is string && data.thiefUid.size() <= 128 &&
              data.forgeryGrade is string && data.forgeryGrade.size() <= 32 &&
              data.fakeImageBase64 is string && data.fakeImageBase64.size() <= 200000 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRoomMessage(data) {
+      return data.messageId is string && isValidId(data.messageId) &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 8 &&
+             data.memberUids[0] is string &&
+             data.channel in ['ALL', 'GUARD_RADIO', 'THIEF_TEAM'] &&
+             data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 24 &&
+             data.senderTeam in ['THIEF', 'GUARD'] &&
+             data.kind in ['TEXT', 'QUICK', 'PING', 'EMOTE'] &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 120 &&
+             data.pingX is number && data.pingX >= -45 && data.pingX <= 45 &&
+             data.pingZ is number && data.pingZ >= -45 && data.pingZ <= 45 &&
+             isValidTimestamp(data.createdAt);
     }
 
     // 1. User Profiles (strictly owner-isolated)
@@ -252,7 +295,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(entryId) && existing().authorUid == request.auth.uid;
     }
 
-    // 4. Online 4-Letter Match Rooms
+    // 4. Online 4-Letter Match Rooms (host-configurable team size & roles)
     match /rooms/{roomCode} {
       allow get: if isSignedIn() && isValidRoomCode(roomCode);
       allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
@@ -266,13 +309,16 @@ service cloud.firestore {
                        incoming().strikes == 0 &&
                        incoming().swappedCount == 0 &&
                        incoming().winner == 'NONE' &&
+                       incoming().alarmActive == false &&
                        incoming().keys().hasAll([
-                         'roomCode', 'hostUid', 'status', 'memberUids', 'strikes',
-                         'swappedCount', 'activeEvent', 'winner', 'createdAt', 'updatedAt'
+                         'roomCode', 'hostUid', 'status', 'memberUids', 'maxPlayers', 'guardCount',
+                         'thiefCount', 'botBackfill', 'mapSeed', 'strikes', 'swappedCount',
+                         'activeEvent', 'winner', 'alarmActive', 'alarmX', 'alarmZ', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'roomCode', 'hostUid', 'status', 'memberUids', 'strikes',
-                         'swappedCount', 'activeEvent', 'winner', 'createdAt', 'updatedAt'
+                         'roomCode', 'hostUid', 'status', 'memberUids', 'maxPlayers', 'guardCount',
+                         'thiefCount', 'botBackfill', 'mapSeed', 'strikes', 'swappedCount',
+                         'activeEvent', 'winner', 'alarmActive', 'alarmX', 'alarmZ', 'createdAt', 'updatedAt'
                        ]);
 
       allow update: if isSignedIn() && isValidRoomCode(roomCode) && isValidMatchRoom(incoming()) &&
@@ -283,6 +329,7 @@ service cloud.firestore {
          !(request.auth.uid in existing().memberUids) &&
          request.auth.uid in incoming().memberUids &&
          incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+         incoming().memberUids.size() <= existing().maxPlayers &&
          incoming().hostUid == existing().hostUid &&
          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])) ||
         // Action: Member leaves room
@@ -290,20 +337,26 @@ service cloud.firestore {
          !(request.auth.uid in incoming().memberUids) &&
          incoming().hostUid == existing().hostUid &&
          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])) ||
-        // Action: Host starts match / triggers events / resets to lobby
+        // Action: Host configures teams / starts match / triggers events / resets to lobby
         (existing().hostUid == request.auth.uid &&
          incoming().hostUid == existing().hostUid &&
-         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeEvent', 'strikes', 'swappedCount', 'winner', 'updatedAt'])) ||
-        // Action: Active match member updates strikes/swaps/winner (locked once RECAP)
+         incoming().diff(existing()).affectedKeys().hasOnly([
+           'status', 'maxPlayers', 'guardCount', 'thiefCount', 'botBackfill', 'mapSeed',
+           'activeEvent', 'strikes', 'swappedCount', 'winner', 'alarmActive', 'alarmX', 'alarmZ', 'updatedAt'
+         ])) ||
+        // Action: Active match member updates strikes/swaps/alarms/winner
         (existing().status == 'PLAYING' &&
          request.auth.uid in existing().memberUids &&
          incoming().hostUid == existing().hostUid &&
-         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeEvent', 'strikes', 'swappedCount', 'winner', 'updatedAt']))
+         incoming().diff(existing()).affectedKeys().hasOnly([
+           'status', 'activeEvent', 'strikes', 'swappedCount', 'winner',
+           'alarmActive', 'alarmX', 'alarmZ', 'updatedAt'
+         ]))
       );
 
       allow delete: if isSignedIn() && isValidRoomCode(roomCode) && existing().hostUid == request.auth.uid;
 
-      // Subcollection: Room Players (denormalized memberUids for fast list queries)
+      // Subcollection: Room Players (live transform, disguise, emote, ping)
       match /players/{playerUid} {
         allow get: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(playerUid) &&
                       request.auth.uid in resource.data.memberUids;
@@ -316,13 +369,17 @@ service cloud.firestore {
                          request.auth.uid in incoming().memberUids &&
                          exists(/databases/$(database)/documents/rooms/$(roomCode)) &&
                          incoming().keys().hasAll([
-                           'userId', 'displayName', 'memberUids', 'role', 'ready',
-                           'playerState', 'posX', 'posZ', 'yaw', 'equippedHat', 'lastCallout',
+                           'userId', 'displayName', 'memberUids', 'role', 'team', 'ready',
+                           'playerState', 'posX', 'posZ', 'yaw', 'equippedHat', 'outfitHex',
+                           'isDisguised', 'carryingItemId', 'carryingFake', 'emote',
+                           'pingX', 'pingZ', 'pingType', 'lastHeartbeatMs', 'lastCallout',
                            'createdAt', 'updatedAt'
                          ]) &&
                          incoming().keys().hasOnly([
-                           'userId', 'displayName', 'memberUids', 'role', 'ready',
-                           'playerState', 'posX', 'posZ', 'yaw', 'equippedHat', 'lastCallout',
+                           'userId', 'displayName', 'memberUids', 'role', 'team', 'ready',
+                           'playerState', 'posX', 'posZ', 'yaw', 'equippedHat', 'outfitHex',
+                           'isDisguised', 'carryingItemId', 'carryingFake', 'emote',
+                           'pingX', 'pingZ', 'pingType', 'lastHeartbeatMs', 'lastCallout',
                            'createdAt', 'updatedAt'
                          ]);
 
@@ -330,11 +387,17 @@ service cloud.firestore {
                          isValidRoomPlayer(incoming()) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt && (
-          // Action: Owner updates own transform / ready / role / callout
+          // Action: Owner updates own live transform / disguise / ready / role / team / emote / ping
           (request.auth.uid == playerUid &&
            incoming().diff(existing()).affectedKeys().hasOnly([
-             'displayName', 'memberUids', 'role', 'ready', 'playerState', 'posX', 'posZ', 'yaw', 'equippedHat', 'lastCallout', 'updatedAt'
+             'displayName', 'memberUids', 'role', 'team', 'ready', 'playerState',
+             'posX', 'posZ', 'yaw', 'equippedHat', 'outfitHex', 'isDisguised',
+             'carryingItemId', 'carryingFake', 'emote', 'pingX', 'pingZ', 'pingType',
+             'lastHeartbeatMs', 'lastCallout', 'updatedAt'
            ])) ||
+          // Action: Room host assigns role & team in lobby
+          (get(/databases/$(database)/documents/rooms/$(roomCode)).data.hostUid == request.auth.uid &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['role', 'team', 'updatedAt'])) ||
           // Action: Room member updates memberUids on join/leave or arrests/rescues target player
           (request.auth.uid in existing().memberUids &&
            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'playerState', 'updatedAt'])) ||
@@ -349,7 +412,7 @@ service cloud.firestore {
                          existing().userId == request.auth.uid;
       }
 
-      // Subcollection: Synchronized Display Case Vaults
+      // Subcollection: Synchronized Display Case Vaults (14 tiered items)
       match /vaults/{vaultId} {
         allow get: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(vaultId) &&
                       request.auth.uid in resource.data.memberUids;
@@ -361,23 +424,28 @@ service cloud.firestore {
                          request.auth.uid in incoming().memberUids &&
                          exists(/databases/$(database)/documents/rooms/$(roomCode)) &&
                          incoming().keys().hasAll([
-                           'vaultId', 'memberUids', 'itemType', 'vaultStatus', 'thiefUid',
-                           'forgeryGrade', 'fakeImageBase64', 'createdAt', 'updatedAt'
+                           'vaultId', 'memberUids', 'itemId', 'itemType', 'rarity', 'vaultStatus',
+                           'alarmTriggered', 'thiefUid', 'forgeryGrade', 'fakeImageBase64',
+                           'createdAt', 'updatedAt'
                          ]) &&
                          incoming().keys().hasOnly([
-                           'vaultId', 'memberUids', 'itemType', 'vaultStatus', 'thiefUid',
-                           'forgeryGrade', 'fakeImageBase64', 'createdAt', 'updatedAt'
+                           'vaultId', 'memberUids', 'itemId', 'itemType', 'rarity', 'vaultStatus',
+                           'alarmTriggered', 'thiefUid', 'forgeryGrade', 'fakeImageBase64',
+                           'createdAt', 'updatedAt'
                          ]);
 
         allow update: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(vaultId) &&
                          isValidVaultCase(incoming()) &&
                          incoming().vaultId == existing().vaultId &&
+                         incoming().itemId == existing().itemId &&
                          incoming().itemType == existing().itemType &&
+                         incoming().rarity == existing().rarity &&
                          incoming().createdAt == existing().createdAt && (
-          // Action: Room member swaps or exposes vault display
+          // Action: Room member steals, alarms, swaps, or exposes vault display
           (request.auth.uid in existing().memberUids &&
            incoming().diff(existing()).affectedKeys().hasOnly([
-             'memberUids', 'vaultStatus', 'thiefUid', 'forgeryGrade', 'fakeImageBase64', 'updatedAt'
+             'memberUids', 'vaultStatus', 'alarmTriggered', 'thiefUid',
+             'forgeryGrade', 'fakeImageBase64', 'updatedAt'
            ])) ||
           // Action: Joining player adds self to memberUids
           (!(request.auth.uid in existing().memberUids) &&
@@ -388,6 +456,45 @@ service cloud.firestore {
 
         allow delete: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(vaultId) &&
                          get(/databases/$(database)/documents/rooms/$(roomCode)).data.hostUid == request.auth.uid;
+      }
+
+      // Subcollection: Dual-Channel Live Team Chat, Guard Radio, Pings & Emotes
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(messageId) &&
+                      request.auth.uid in resource.data.memberUids && (
+                        resource.data.channel == 'ALL' ||
+                        (resource.data.channel == 'GUARD_RADIO' && isPlayerTeam(roomCode, request.auth.uid, 'GUARD')) ||
+                        (resource.data.channel == 'THIEF_TEAM' && isPlayerTeam(roomCode, request.auth.uid, 'THIEF'))
+                      );
+        allow list: if isSignedIn() &&
+                       request.auth.uid in resource.data.memberUids && (
+                         resource.data.channel == 'ALL' ||
+                         (resource.data.channel == 'GUARD_RADIO' && isPlayerTeam(roomCode, request.auth.uid, 'GUARD')) ||
+                         (resource.data.channel == 'THIEF_TEAM' && isPlayerTeam(roomCode, request.auth.uid, 'THIEF'))
+                       );
+
+        allow create: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(messageId) &&
+                         isValidRoomMessage(incoming()) &&
+                         incoming().messageId == messageId &&
+                         incoming().senderUid == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/rooms/$(roomCode)) &&
+                         (incoming().channel == 'ALL' ||
+                          (incoming().channel == 'GUARD_RADIO' && incoming().senderTeam == 'GUARD' && isPlayerTeam(roomCode, request.auth.uid, 'GUARD')) ||
+                          (incoming().channel == 'THIEF_TEAM' && incoming().senderTeam == 'THIEF' && isPlayerTeam(roomCode, request.auth.uid, 'THIEF'))) &&
+                         incoming().keys().hasAll([
+                           'messageId', 'memberUids', 'channel', 'senderUid', 'senderName',
+                           'senderTeam', 'kind', 'text', 'pingX', 'pingZ', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'messageId', 'memberUids', 'channel', 'senderUid', 'senderName',
+                           'senderTeam', 'kind', 'text', 'pingX', 'pingZ', 'createdAt'
+                         ]);
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidRoomCode(roomCode) && isValidId(messageId) &&
+                         (existing().senderUid == request.auth.uid ||
+                          get(/databases/$(database)/documents/rooms/$(roomCode)).data.hostUid == request.auth.uid);
       }
     }
   }

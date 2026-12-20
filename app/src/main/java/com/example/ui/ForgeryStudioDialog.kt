@@ -99,6 +99,9 @@ fun ForgeryStudioOverlay(
         MallItemType.SNEAKER -> "Sneaker"
         MallItemType.HANDBAG -> "Handbag"
         MallItemType.WATCH -> "Watch"
+        MallItemType.CROWN -> "Crown"
+        MallItemType.PORTRAIT -> "Portrait"
+        MallItemType.VASE -> "Vase"
     }
 
     var secondsLeft by remember { mutableIntStateOf(15) }
@@ -487,6 +490,42 @@ private fun drawTemplateGuide(
             canvas.drawRoundRect(strap, 14f * s, 14f * s, dashPaint)
             canvas.drawCircle(cx, cy, 68f * s, bgPaint)
             canvas.drawCircle(cx, cy, 68f * s, dashPaint)
+        }
+        MallItemType.CROWN -> {
+            val crown = AndroidPath().apply {
+                moveTo(cx - 102f * s, cy + 62f * s)
+                lineTo(cx - 116f * s, cy - 36f * s)
+                lineTo(cx - 50f * s, cy + 4f * s)
+                lineTo(cx, cy - 78f * s)
+                lineTo(cx + 50f * s, cy + 4f * s)
+                lineTo(cx + 116f * s, cy - 36f * s)
+                lineTo(cx + 102f * s, cy + 62f * s)
+                close()
+            }
+            canvas.drawPath(crown, dashPaint)
+        }
+        MallItemType.PORTRAIT -> {
+            val frame = RectF(cx - 88f * s, cy - 96f * s, cx + 88f * s, cy + 96f * s)
+            canvas.drawRoundRect(frame, 10f * s, 10f * s, dashPaint)
+            val inner = RectF(cx - 66f * s, cy - 74f * s, cx + 66f * s, cy + 74f * s)
+            canvas.drawRect(inner, dashPaint)
+            canvas.drawCircle(cx, cy - 14f * s, 28f * s, dashPaint)
+            canvas.drawArc(
+                RectF(cx - 46f * s, cy + 16f * s, cx + 46f * s, cy + 88f * s),
+                180f, 180f, false, dashPaint
+            )
+        }
+        MallItemType.VASE -> {
+            val vase = AndroidPath().apply {
+                moveTo(cx - 34f * s, cy - 90f * s)
+                lineTo(cx + 34f * s, cy - 90f * s)
+                lineTo(cx + 26f * s, cy - 52f * s)
+                quadTo(cx + 88f * s, cy + 4f * s, cx + 50f * s, cy + 82f * s)
+                lineTo(cx - 50f * s, cy + 82f * s)
+                quadTo(cx - 88f * s, cy + 4f * s, cx - 26f * s, cy - 52f * s)
+                close()
+            }
+            canvas.drawPath(vase, dashPaint)
         }
     }
 }

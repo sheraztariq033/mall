@@ -33,11 +33,14 @@ import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
@@ -71,9 +74,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.ChatChannel
 import com.example.data.MatchRole
-import com.example.data.QUICK_CHAT_CALLOUTS
+import com.example.data.MatchRoom
+import com.example.data.RoomMessage
+import com.example.data.RoomPlayer
 import com.example.data.UserProfile
+import com.example.data.VaultCaseDoc
 import com.example.game.AudioFeedback
 import com.example.game.ContextActionType
 import com.example.game.GameSimulation
@@ -94,30 +101,80 @@ import com.example.ui.theme.GlassSurfaceHigh
 import com.example.ui.theme.OnAccentDark
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
 import kotlin.math.hypot
 
 @Composable
 fun MatchScreen(
     role: MatchRole,
     profile: UserProfile,
+    room: MatchRoom? = null,
+    roomPlayers: List<RoomPlayer> = emptyList(),
+    roomVaults: List<VaultCaseDoc> = emptyList(),
+    chatMessages: List<RoomMessage> = emptyList(),
+    currentUserId: String = profile.userId,
+    onSendChat: (ChatChannel, String, String, Float, Float) -> Unit = { _, _, _, _, _ -> },
+    onPushPlayerState: (
+        x: Float,
+        z: Float,
+        yaw: Float,
+        playerState: String,
+        outfitHex: String,
+        isDisguised: Boolean,
+        carryingItemId: String,
+        carryingFake: Boolean,
+        emote: String,
+        lastCallout: String,
+        pingX: Float,
+        pingZ: Float,
+        pingType: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onPushVaultUpdate: (
+        vaultId: String,
+        vaultStatus: String,
+        alarmTriggered: Boolean,
+        forgeryGrade: String,
+        fakeBase64: String
+    ) -> Unit = { _, _, _, _, _ -> },
+    onPushAlarm: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
     onMatchComplete: (MatchRecapData) -> Unit,
     onExitMatch: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    val maxTeamSize = (room?.maxPlayers ?: 6L).toInt().coerceIn(2, 8)
+    val guardTargetCount = (room?.guardCount ?: 2L).toInt().coerceIn(1, (maxTeamSize - 1).coerceAtMost(4))
+    val botBackfill = room?.botBackfill ?: true
+
     val audio = remember { AudioFeedback(context) }
-    val simulation = remember(role) {
+    val simulation = remember(role, maxTeamSize, guardTargetCount, botBackfill) {
         GameSimulation(
             playerRole = role,
             playerHat = profile.equippedHat,
             playerOutfit = profile.equippedOutfit,
-            audio = audio
+            maxTeamSize = maxTeamSize,
+            guardTargetCount = guardTargetCount,
+            botBackfill = botBackfill,
+            audio = audio,
+            onVaultChanged = { vault ->
+                onPushVaultUpdate(
+                    vault.spot.id,
+                    vault.state.name,
+                    vault.alarmTriggered,
+                    vault.forgeryGrade,
+                    vault.fakeBase64
+                )
+            },
+            onAlarmTriggered = { active, x, z ->
+                onPushAlarm(active, x, z)
+            }
         )
     }
     var hud by remember { mutableStateOf(simulation.snapshotHud()) }
     var glViewRef by remember { mutableStateOf<GLSurfaceView?>(null) }
-    var showQuickChat by remember { mutableStateOf(false) }
+    var showCommsDrawer by remember { mutableStateOf(false) }
+    var showEmoteStrip by remember { mutableStateOf(false) }
     var showGameMenu by remember { mutableStateOf(false) }
     var showHowToPlay by remember { mutableStateOf(false) }
     var sfxOn by remember { mutableStateOf(audio.soundEnabled) }
@@ -125,11 +182,64 @@ fun MatchScreen(
     var radarVisible by remember { mutableStateOf(true) }
     var joyKnob by remember { mutableStateOf(Offset.Zero) }
     var completedSent by remember { mutableStateOf(false) }
+    var lastSeenPingId by remember { mutableStateOf("") }
+
+    // Live multiplayer transform & vault sync
+    LaunchedEffect(room?.roomCode, simulation) {
+        if (room == null) return@LaunchedEffect
+        while (true) {
+            delay(130L)
+            onPushPlayerState(
+                simulation.playerX,
+                simulation.playerZ,
+                simulation.playerYaw,
+                simulation.playerState.name,
+                simulation.playerOutfitHex,
+                simulation.isDisguised,
+                simulation.carryingItemId,
+                simulation.carryingFake != null,
+                simulation.activeEmote.wireName,
+                if (simulation.calloutTimer > 0f) simulation.activeCallout else "",
+                0f,
+                0f,
+                ""
+            )
+        }
+    }
+
+    LaunchedEffect(roomPlayers, currentUserId, simulation) {
+        if (roomPlayers.isNotEmpty()) {
+            simulation.syncRemotePlayers(roomPlayers, currentUserId)
+        }
+    }
+
+    LaunchedEffect(roomVaults, simulation) {
+        if (roomVaults.isNotEmpty()) {
+            simulation.syncRemoteVaults(roomVaults)
+        }
+    }
+
+    LaunchedEffect(chatMessages.lastOrNull()?.messageId) {
+        val last = chatMessages.lastOrNull() ?: return@LaunchedEffect
+        if (last.kind == "PING" && last.messageId != lastSeenPingId) {
+            lastSeenPingId = last.messageId
+            if (last.senderUid != currentUserId) {
+                simulation.addTeamPing(
+                    x = last.pingX.toFloat(),
+                    z = last.pingZ.toFloat(),
+                    label = "${last.senderName}: ${last.text}",
+                    isGuardTeam = last.senderTeam == "GUARD"
+                )
+            }
+        }
+    }
 
     BackHandler {
         when {
+            hud.unlockState != null -> simulation.cancelUnlock()
             showHowToPlay -> showHowToPlay = false
-            showQuickChat -> showQuickChat = false
+            showCommsDrawer -> showCommsDrawer = false
+            showEmoteStrip -> showEmoteStrip = false
             else -> showGameMenu = !showGameMenu
         }
     }
@@ -249,12 +359,20 @@ fun MatchScreen(
                         )
                     }
                 }
-                if (hud.isBlending) {
+                if (hud.isDisguised) {
+                    StatusChip("DISGUISE", tint = AccentMint)
+                } else if (hud.isBlending) {
                     StatusChip("BLEND", tint = AccentMint)
+                }
+                if (hud.suspicionPercent > 10) {
+                    StatusChip(
+                        text = "SUS ${hud.suspicionPercent}%",
+                        tint = if (hud.suspicionPercent >= 65) AccentRed else AccentAmber
+                    )
                 }
                 if (hud.carryingItem != null) {
                     StatusChip(
-                        text = if (hud.carryingFake) "FAKE" else hud.carryingItem!!.name.take(4),
+                        text = if (hud.carryingFake) "FAKE" else hud.carryingItemLabel.ifBlank { hud.carryingItem!!.name.take(4) }.take(9),
                         tint = if (hud.carryingFake) AccentMint else AccentAmber
                     )
                 }
@@ -367,7 +485,7 @@ fun MatchScreen(
             }
         }
 
-        // BOTTOM-RIGHT: Ergonomic Landscape Thumb Cluster (PING, RUN, JUMP, BLEND/SIREN, ACT)
+        // BOTTOM-RIGHT: Ergonomic Landscape Thumb Cluster (Gadgets, Emote, Comms, Run, Jump, Blend/Siren, Act)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -377,14 +495,28 @@ fun MatchScreen(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CompactHudChip(
+                    icon = Icons.Filled.Face,
+                    label = if (hud.activeEmote.emoji.isNotEmpty()) hud.activeEmote.emoji else "POSE",
+                    active = showEmoteStrip,
+                    activeTint = AccentAmber,
+                    testTag = "emote_button"
+                ) {
+                    showEmoteStrip = !showEmoteStrip
+                    if (showEmoteStrip) showCommsDrawer = false
+                }
+
                 CompactHudChip(
                     icon = Icons.AutoMirrored.Filled.Chat,
-                    label = "PING",
-                    active = showQuickChat,
+                    label = "COMMS",
+                    active = showCommsDrawer,
                     activeTint = AccentMint,
                     testTag = "quick_chat_button"
-                ) { showQuickChat = !showQuickChat }
+                ) {
+                    showCommsDrawer = !showCommsDrawer
+                    if (showCommsDrawer) showEmoteStrip = false
+                }
 
                 CompactHudChip(
                     icon = Icons.AutoMirrored.Filled.DirectionsRun,
@@ -393,6 +525,36 @@ fun MatchScreen(
                     activeTint = AccentAmber,
                     testTag = "sprint_button"
                 ) { simulation.isSprinting = !simulation.isSprinting }
+            }
+
+            if (hud.role == MatchRole.BOOTLEGGER) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CompactHudChip(
+                        icon = Icons.Filled.Speaker,
+                        label = if (hud.decoyCooldownSec > 0) "${hud.decoyCooldownSec}s" else "DECOY",
+                        active = hud.decoyCooldownSec == 0,
+                        activeTint = AccentBlue,
+                        testTag = "decoy_button"
+                    ) { simulation.tossDecoy() }
+
+                    CompactHudChip(
+                        icon = Icons.Filled.FlashOn,
+                        label = if (hud.flareCooldownSec > 0) "${hud.flareCooldownSec}s" else "FLASH",
+                        active = hud.flareCooldownSec == 0,
+                        activeTint = AccentAmber,
+                        testTag = "flare_button"
+                    ) { simulation.popFlashFlare() }
+
+                    if (hud.canCopyDisguise) {
+                        CompactHudChip(
+                            icon = Icons.Filled.AutoAwesome,
+                            label = "COPY",
+                            active = true,
+                            activeTint = AccentMint,
+                            testTag = "copy_disguise_button"
+                        ) { simulation.copyNearestShopperDisguise() }
+                    }
+                }
             }
 
             Row(
@@ -414,7 +576,11 @@ fun MatchScreen(
                         fg = OnAccentDark,
                         sizeDp = 56,
                         testTag = "cop_siren_button"
-                    ) { simulation.triggerQuickChat("Freeze! Security inspection!") }
+                    ) {
+                        val msg = "Freeze! Security inspection!"
+                        simulation.triggerQuickChat(msg)
+                        onSendChat(ChatChannel.GUARD_RADIO, "QUICK", msg, simulation.playerX, simulation.playerZ)
+                    }
                 }
 
                 GlassIconRoundButton(
@@ -447,35 +613,68 @@ fun MatchScreen(
             }
         }
 
-        // Quick-Chat Glass Popup
-        if (showQuickChat) {
-            GlassPanel(
+        // Emote Strip Popup
+        if (showEmoteStrip) {
+            EmoteStripPopup(
+                onPickEmote = { emote ->
+                    simulation.triggerEmote(emote)
+                    val ch = if (hud.role == MatchRole.MALL_COP) ChatChannel.GUARD_RADIO else ChatChannel.ALL
+                    onSendChat(ch, "EMOTE", "${emote.emoji} ${emote.label}", simulation.playerX, simulation.playerZ)
+                    showEmoteStrip = false
+                },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 22.dp, bottom = 160.dp)
-                    .width(230.dp),
-                color = GlassSurfaceFrosted,
-                cornerRadius = 16.dp,
-                contentPadding = PaddingValues(8.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    QUICK_CHAT_CALLOUTS.forEach { callout ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(GlassSurfaceHigh)
-                                .clickable {
-                                    simulation.triggerQuickChat(callout.text)
-                                    showQuickChat = false
-                                }
-                                .padding(horizontal = 10.dp, vertical = 9.dp)
-                        ) {
-                            Text(callout.text, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                        }
-                    }
-                }
-            }
+                    .navigationBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(end = 22.dp, bottom = 198.dp)
+            )
+        }
+
+        // Flash Flare Glare Overlay
+        if (hud.flashBlindAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.White.copy(alpha = hud.flashBlindAlpha.coerceIn(0f, 0.85f)))
+            )
+        }
+
+        // Slide-Out Dual-Channel Comms Drawer
+        AnimatedVisibility(
+            visible = showCommsDrawer,
+            modifier = Modifier.align(Alignment.CenterEnd)
+        ) {
+            TeamCommsDrawer(
+                role = hud.role,
+                messages = chatMessages,
+                currentUserId = currentUserId,
+                isLiveRoom = room != null,
+                onSendText = { channel, text ->
+                    simulation.triggerQuickChat(text)
+                    onSendChat(channel, "TEXT", text, simulation.playerX, simulation.playerZ)
+                },
+                onSendQuickChat = { channel, text ->
+                    simulation.triggerQuickChat(text)
+                    onSendChat(channel, "QUICK", text, simulation.playerX, simulation.playerZ)
+                },
+                onPingHere = { channel ->
+                    val label = if (hud.role == MatchRole.MALL_COP) "Guard Ping!" else "Squad Ping!"
+                    simulation.addTeamPing(simulation.playerX, simulation.playerZ, label, hud.role == MatchRole.MALL_COP)
+                    simulation.triggerQuickChat(label)
+                    onSendChat(channel, "PING", label, simulation.playerX, simulation.playerZ)
+                },
+                onClose = { showCommsDrawer = false }
+            )
+        }
+
+        // Timing-Ring Alarm Lock Overlay
+        val activeUnlock = hud.unlockState
+        if (activeUnlock != null) {
+            AlarmUnlockOverlay(
+                state = activeUnlock,
+                onTapCrack = { simulation.tapUnlockSweetSpot() },
+                onCancel = { simulation.cancelUnlock() }
+            )
         }
 
         // Diegetic Cop Inspection Popup
@@ -610,10 +809,10 @@ fun MatchScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("How to Play", style = MaterialTheme.typography.headlineMedium, color = AccentMint)
-                        Text("1. Left stick moves your character with smooth momentum & physics. Drag anywhere on screen to orbit the 3rd-person camera.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                        Text("2. Tap JUMP to vault over crowds, RUN to sprint, and BLEND to act like a real shopper beside NPCs.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                        Text("3. Steal a display item, sketch a ridiculous knockoff inside a Fitting Room, swap it back, and escape through an Exit Gate.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                        Text("4. If caught by a Segway cop, crack the Security vent latch to break out and get a speed boost.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text("1. Explore the Grand Botanical Gallery: West Pop-Art Wing, East Couture Wing, central Fountain, and North Garden Courtyard with 14 rare items.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text("2. Rare, Epic & Legendary cases use timing-ring alarm locks — tap CRACK inside the green zone or Guards hear the alarm.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text("3. Use COPY near shoppers to steal a disguise, toss a DECOY to lure Guards, or pop a FLASH flare to dazzle them.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text("4. Open COMMS for private team radio/squad chat, quick callouts, location PINGS, and POSE emotes.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                         PrimaryPillButton(
                             text = "Got It",
                             modifier = Modifier.fillMaxWidth(),
@@ -706,10 +905,22 @@ private fun GlassRadar(hud: MatchHudState) {
                 style = Stroke(1.dp.toPx())
             )
 
+            hud.activeAlarmX?.let { ax ->
+                hud.activeAlarmZ?.let { az ->
+                    drawCircle(
+                        color = AccentRed.copy(alpha = 0.65f),
+                        radius = 8.dp.toPx(),
+                        center = Offset(cx + ax * scale, cy + az * scale),
+                        style = Stroke(1.8.dp.toPx())
+                    )
+                }
+            }
+
             hud.radarBlips.forEach { blip ->
                 val bx = cx + blip.x * scale
                 val by = cy + blip.z * scale
                 val (col, rad) = when (blip.kind) {
+                    "FOUNTAIN" -> Color(0xFF4DA3FF).copy(alpha = 0.7f) to 5.5f
                     "VAULT_REAL" -> AccentAmber to 4.0f
                     "VAULT_FAKE" -> AccentMint to 4.2f
                     "VAULT_EXPOSED" -> AccentRed to 4.4f
@@ -717,8 +928,11 @@ private fun GlassRadar(hud: MatchHudState) {
                     "EXIT" -> AccentMint to 4.4f
                     "JAIL" -> AccentRed to 3.8f
                     "COP" -> AccentBlue to 4.5f
+                    "TEAM" -> AccentMint to 4.6f
+                    "DECOY" -> Color(0xFFFF6EC7) to 4.5f
+                    "PING" -> AccentRed to 5.2f
                     "BOT_THIEF" -> AccentAmber to 3.0f
-                    else -> Color.White.copy(alpha = 0.28f) to 1.6f
+                    else -> Color.White.copy(alpha = 0.25f) to 1.5f
                 }
                 drawCircle(color = col, radius = rad.dp.toPx() * 0.55f, center = Offset(bx, by))
             }

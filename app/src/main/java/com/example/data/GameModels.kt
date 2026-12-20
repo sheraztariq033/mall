@@ -7,14 +7,71 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
 enum class MallItemType(val label: String, val priceLabel: String, val vaultZone: String) {
-    SNEAKER("Vault High-Top", "$50,000", "SNEAKER VAULT"),
-    HANDBAG("Emerald Mini Tote", "$65,000", "HYPE BAGS"),
-    WATCH("Crown Tourbillon", "$80,000", "CROWN WATCHES");
+    SNEAKER("Vault High-Top", "$50,000", "WEST WING"),
+    HANDBAG("Emerald Mini Tote", "$52,000", "EAST COUTURE"),
+    WATCH("Crown Tourbillon", "$105,000", "WATCH VAULT"),
+    CROWN("Imperial Ruby Crown", "$135,000", "COURTYARD"),
+    PORTRAIT("Pop-Art Portrait", "$68,000", "POP-ART SALON"),
+    VASE("Botanical Glass Vase", "$74,000", "ATRIUM GARDEN");
 
     companion object {
         fun fromRaw(raw: String): MallItemType =
             entries.firstOrNull { it.name == raw } ?: SNEAKER
     }
+}
+
+enum class ItemRarity(
+    val label: String,
+    val colorHex: Long,
+    val lockRings: Int,
+    val holdSeconds: Float
+) {
+    COMMON("COMMON", 0xFF9BA6B8, 0, 0f),
+    RARE("RARE", 0xFF4DA3FF, 1, 1.0f),
+    EPIC("EPIC", 0xFFB36CFF, 1, 1.35f),
+    LEGENDARY("LEGENDARY", 0xFFFFB547, 2, 1.75f);
+
+    companion object {
+        fun fromRaw(raw: String): ItemRarity =
+            entries.firstOrNull { it.name == raw } ?: COMMON
+    }
+}
+
+data class LuxuryItemDef(
+    val id: String,
+    val name: String,
+    val itemType: MallItemType,
+    val rarity: ItemRarity,
+    val valueDollars: Int,
+    val wing: String,
+    val accentHex: Long
+) {
+    val priceLabel: String get() = "$${valueDollars / 1000}K"
+}
+
+object LuxuryCatalog {
+    val allItems: List<LuxuryItemDef> = listOf(
+        // Common ($25K–$35K)
+        LuxuryItemDef("item_air_vault", "Air Vault High", MallItemType.SNEAKER, ItemRarity.COMMON, 28000, "WEST WING", 0xFFFFB547),
+        LuxuryItemDef("item_volt_runner", "Volt Runner 01", MallItemType.SNEAKER, ItemRarity.COMMON, 32000, "WEST WING", 0xFF2CE5A7),
+        LuxuryItemDef("item_street_shades", "Chrome Shades", MallItemType.PORTRAIT, ItemRarity.COMMON, 25000, "WEST WING", 0xFF4DA3FF),
+        LuxuryItemDef("item_gold_vinyl", "Gold Vinyl LP", MallItemType.PORTRAIT, ItemRarity.COMMON, 35000, "WEST WING", 0xFFFFC83D),
+        // Rare ($48K–$55K)
+        LuxuryItemDef("item_emerald_tote", "Emerald Mini Tote", MallItemType.HANDBAG, ItemRarity.RARE, 48000, "EAST WING", 0xFF2CE5A7),
+        LuxuryItemDef("item_obsidian_clutch", "Obsidian Clutch", MallItemType.HANDBAG, ItemRarity.RARE, 52000, "EAST WING", 0xFFFF5468),
+        LuxuryItemDef("item_perfume_urn", "Velvet Perfume Urn", MallItemType.VASE, ItemRarity.RARE, 55000, "ATRIUM", 0xFF9E7BFF),
+        // Epic ($68K–$82K)
+        LuxuryItemDef("item_pop_portrait", "Pop-Art Portrait", MallItemType.PORTRAIT, ItemRarity.EPIC, 68000, "WEST WING", 0xFFFF6EC7),
+        LuxuryItemDef("item_botanical_vase", "Botanical Vase", MallItemType.VASE, ItemRarity.EPIC, 74000, "COURTYARD", 0xFF39D98A),
+        LuxuryItemDef("item_sapphire_chrono", "Sapphire Chrono", MallItemType.WATCH, ItemRarity.EPIC, 82000, "EAST WING", 0xFF4DA3FF),
+        // Legendary ($105K–$150K)
+        LuxuryItemDef("item_crown_tourbillon", "Crown Tourbillon", MallItemType.WATCH, ItemRarity.LEGENDARY, 105000, "EAST WING", 0xFF00E5FF),
+        LuxuryItemDef("item_golden_sneaker", "Golden Sneaker", MallItemType.SNEAKER, ItemRarity.LEGENDARY, 120000, "ATRIUM", 0xFFFFD166),
+        LuxuryItemDef("item_ruby_crown", "Imperial Ruby Crown", MallItemType.CROWN, ItemRarity.LEGENDARY, 135000, "COURTYARD", 0xFFFF4D6D),
+        LuxuryItemDef("item_starlight_tiara", "Starlight Tiara", MallItemType.CROWN, ItemRarity.LEGENDARY, 150000, "COURTYARD", 0xFFE2F1FF)
+    )
+
+    fun byId(id: String): LuxuryItemDef? = allItems.firstOrNull { it.id == id }
 }
 
 enum class RankTier(val label: String, val minRp: Int, val colorHex: Long) {
@@ -42,11 +99,38 @@ enum class RankTier(val label: String, val minRp: Int, val colorHex: Long) {
 enum class MatchRole(val label: String, val shortLabel: String) {
     RANDOM("Random Role", "AUTO"),
     BOOTLEGGER("Bootlegger", "THIEF"),
-    MALL_COP("Mall Cop", "COP");
+    MALL_COP("Mall Cop", "GUARD");
+
+    fun toTeamString(): String = if (this == MALL_COP) "GUARD" else "THIEF"
 
     companion object {
         fun fromRaw(raw: String): MatchRole =
             entries.firstOrNull { it.name == raw } ?: RANDOM
+    }
+}
+
+enum class ChatChannel(val wireName: String, val label: String) {
+    ALL("ALL", "ALL"),
+    GUARD_RADIO("GUARD_RADIO", "RADIO"),
+    THIEF_TEAM("THIEF_TEAM", "SQUAD");
+
+    companion object {
+        fun fromRaw(raw: String): ChatChannel =
+            entries.firstOrNull { it.wireName == raw } ?: ALL
+    }
+}
+
+enum class PlayerEmote(val wireName: String, val label: String, val emoji: String) {
+    NONE("", "", ""),
+    WAVE("WAVE", "Wave", "👋"),
+    PHONE("PHONE", "Scroll", "📱"),
+    SELFIE("SELFIE", "Selfie", "🤳"),
+    LOOK("LOOK", "Inspect", "👀"),
+    SHRUG("SHRUG", "Shrug", "🤷");
+
+    companion object {
+        fun fromRaw(raw: String): PlayerEmote =
+            entries.firstOrNull { it.wireName == raw } ?: NONE
     }
 }
 
@@ -115,13 +199,29 @@ data class QuickChatCallout(
     val shortTag: String
 )
 
-val QUICK_CHAT_CALLOUTS = listOf(
-    QuickChatCallout("qc_guard", "Guard right behind you!", "DANGER"),
-    QuickChatCallout("qc_swap", "Fake swapped — act cool!", "SWAP"),
-    QuickChatCallout("qc_cursed", "My fake looks SO bad!", "LOL"),
-    QuickChatCallout("qc_panic", "Crowd panic! Move NOW!", "RUSH"),
-    QuickChatCallout("qc_jail", "Help me jailbreak!", "RESCUE"),
-    QuickChatCallout("qc_freeze", "Freeze! Check that bag!", "COP")
+val THIEF_QUICK_CALLOUTS = listOf(
+    QuickChatCallout("t_decoy", "Distracting Guards with decoy!", "DECOY"),
+    QuickChatCallout("t_cracked", "Alarm case cracked — moving!", "OPEN"),
+    QuickChatCallout("t_west", "Watch West Wing door!", "WEST"),
+    QuickChatCallout("t_swap", "Fake swapped — blend in!", "SWAP"),
+    QuickChatCallout("t_rescue", "Help jailbreak Security!", "FREE"),
+    QuickChatCallout("t_exit", "Meet at Extraction Gate!", "EXIT")
+)
+
+val GUARD_QUICK_CALLOUTS = listOf(
+    QuickChatCallout("g_fountain", "Suspect near Fountain!", "SPOT"),
+    QuickChatCallout("g_west", "Sweeping West Wing!", "WEST"),
+    QuickChatCallout("g_east", "Checking East Vaults!", "EAST"),
+    QuickChatCallout("g_north", "Alarm at Courtyard!", "ALERT"),
+    QuickChatCallout("g_fake", "Found a terrible fake!", "FAKE"),
+    QuickChatCallout("g_backup", "Need backup on my ping!", "HELP")
+)
+
+val ALL_QUICK_CALLOUTS = listOf(
+    QuickChatCallout("a_cool", "Just admiring the flowers!", "CHILL"),
+    QuickChatCallout("a_hat", "Nice hat, totally not sus!", "LOL"),
+    QuickChatCallout("a_selfie", "Selfie by the fountain!", "PIC"),
+    QuickChatCallout("a_wrong", "Wrong arrest! Cameras rolling!", "OOOH")
 )
 
 @Keep
@@ -228,10 +328,18 @@ data class MatchRoom(
     val hostUid: String = "",
     val status: String = "LOBBY",
     val memberUids: List<String> = emptyList(),
+    val maxPlayers: Long = 6L,
+    val guardCount: Long = 2L,
+    val thiefCount: Long = 4L,
+    val botBackfill: Boolean = true,
+    val mapSeed: Long = 1337L,
     val strikes: Long = 0L,
     val swappedCount: Long = 0L,
     val activeEvent: String = "NONE",
     val winner: String = "NONE",
+    val alarmActive: Boolean = false,
+    val alarmX: Double = 0.0,
+    val alarmZ: Double = 0.0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -244,12 +352,22 @@ data class RoomPlayer(
     val displayName: String = "",
     val memberUids: List<String> = emptyList(),
     val role: String = "RANDOM",
+    val team: String = "THIEF",
     val ready: Boolean = false,
     val playerState: String = "ROAMING",
     val posX: Double = 0.0,
-    val posZ: Double = 0.0,
+    val posZ: Double = 18.0,
     val yaw: Double = 0.0,
     val equippedHat: String = "hat_none",
+    val outfitHex: String = "#2CE5A7",
+    val isDisguised: Boolean = false,
+    val carryingItemId: String = "",
+    val carryingFake: Boolean = false,
+    val emote: String = "",
+    val pingX: Double = 0.0,
+    val pingZ: Double = 0.0,
+    val pingType: String = "",
+    val lastHeartbeatMs: Long = 0L,
     val lastCallout: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -261,13 +379,33 @@ data class VaultCaseDoc(
     @DocumentId val id: String = "",
     val vaultId: String = "",
     val memberUids: List<String> = emptyList(),
+    val itemId: String = "item_air_vault",
     val itemType: String = "SNEAKER",
+    val rarity: String = "COMMON",
     val vaultStatus: String = "REAL",
+    val alarmTriggered: Boolean = false,
     val thiefUid: String = "",
     val forgeryGrade: String = "",
     val fakeImageBase64: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RoomMessage(
+    @DocumentId val id: String = "",
+    val messageId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val channel: String = "ALL",
+    val senderUid: String = "",
+    val senderName: String = "",
+    val senderTeam: String = "THIEF",
+    val kind: String = "TEXT",
+    val text: String = "",
+    val pingX: Double = 0.0,
+    val pingZ: Double = 0.0,
+    @ServerTimestamp val createdAt: Timestamp? = null
 )
 
 sealed class UiState<out T> {

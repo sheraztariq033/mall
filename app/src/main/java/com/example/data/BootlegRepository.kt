@@ -19,6 +19,7 @@ import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import kotlin.random.Random
 
 class BootlegRepository(private val db: FirebaseFirestore) {
@@ -437,13 +438,23 @@ class BootlegRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    // --- Online 4-Letter Room Codes ---
+    // --- Host-Configurable Online Team Rooms ---
 
-    suspend fun createRoom(profile: UserProfile, preferredRole: MatchRole): Result<String> {
+    suspend fun createRoom(
+        profile: UserProfile,
+        preferredRole: MatchRole,
+        maxPlayers: Int = 6,
+        guardCount: Int = 2,
+        botBackfill: Boolean = true
+    ): Result<String> {
         var path = "rooms"
         return try {
             val uid = requireUserId()
             val code = generateRoomCode()
+            val safeMax = maxPlayers.coerceIn(2, 8)
+            val safeGuards = guardCount.coerceIn(1, (safeMax - 1).coerceAtMost(4))
+            val safeThieves = (safeMax - safeGuards).coerceIn(1, 7)
+            val team = preferredRole.toTeamString()
             val roomRef = db.collection("rooms").document(code)
             path = roomRef.path
             val playerRef = roomRef.collection("players").document(uid)
@@ -455,10 +466,18 @@ class BootlegRepository(private val db: FirebaseFirestore) {
                     "hostUid" to uid,
                     "status" to "LOBBY",
                     "memberUids" to listOf(uid),
+                    "maxPlayers" to safeMax.toLong(),
+                    "guardCount" to safeGuards.toLong(),
+                    "thiefCount" to safeThieves.toLong(),
+                    "botBackfill" to botBackfill,
+                    "mapSeed" to Random.nextInt(100, 99999).toLong(),
                     "strikes" to 0L,
                     "swappedCount" to 0L,
                     "activeEvent" to "NONE",
                     "winner" to "NONE",
+                    "alarmActive" to false,
+                    "alarmX" to 0.0,
+                    "alarmZ" to 0.0,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -469,34 +488,40 @@ class BootlegRepository(private val db: FirebaseFirestore) {
                     "userId" to uid,
                     "displayName" to sanitizeDisplayName(profile.displayName),
                     "memberUids" to listOf(uid),
-                    "role" to preferredRole.name,
+                    "role" to if (preferredRole == MatchRole.MALL_COP) "MALL_COP" else "BOOTLEGGER",
+                    "team" to team,
                     "ready" to true,
                     "playerState" to "ROAMING",
                     "posX" to 0.0,
-                    "posZ" to 18.0,
+                    "posZ" to 26.0,
                     "yaw" to 0.0,
                     "equippedHat" to profile.equippedHat,
+                    "outfitHex" to if (team == "GUARD") "#4DA3FF" else "#2CE5A7",
+                    "isDisguised" to false,
+                    "carryingItemId" to "",
+                    "carryingFake" to false,
+                    "emote" to "",
+                    "pingX" to 0.0,
+                    "pingZ" to 0.0,
+                    "pingType" to "",
+                    "lastHeartbeatMs" to System.currentTimeMillis(),
                     "lastCallout" to "",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
-            val initialVaults = listOf(
-                "vault_1" to "SNEAKER",
-                "vault_2" to "SNEAKER",
-                "vault_3" to "HANDBAG",
-                "vault_4" to "HANDBAG",
-                "vault_5" to "WATCH",
-                "vault_6" to "WATCH"
-            )
-            initialVaults.forEach { (vid, type) ->
+            LuxuryCatalog.allItems.forEachIndexed { idx, item ->
+                val vid = "vault_${idx + 1}"
                 batch.set(
                     roomRef.collection("vaults").document(vid),
                     mapOf(
                         "vaultId" to vid,
                         "memberUids" to listOf(uid),
-                        "itemType" to type,
+                        "itemId" to item.id,
+                        "itemType" to item.itemType.name,
+                        "rarity" to item.rarity.name,
                         "vaultStatus" to "REAL",
+                        "alarmTriggered" to false,
                         "thiefUid" to "",
                         "forgeryGrade" to "",
                         "fakeImageBase64" to "",
@@ -530,6 +555,7 @@ class BootlegRepository(private val db: FirebaseFirestore) {
                 return Result.failure(IllegalStateException("Room $code not found."))
             }
             val status = roomSnap.getString("status").orEmpty()
+            val maxPlayers = (roomSnap.getLong("maxPlayers") ?: 8L).toInt().coerceIn(2, 8)
             val existingMembers = (roomSnap.get("memberUids") as? List<*>)
                 ?.mapNotNull { it as? String }
                 ?: emptyList()
@@ -537,35 +563,119 @@ class BootlegRepository(private val db: FirebaseFirestore) {
                 if (status != "LOBBY") {
                     return Result.failure(IllegalStateException("Room $code is already playing."))
                 }
-                if (existingMembers.size >= 8) {
-                    return Result.failure(IllegalStateException("Room $code is full (8/8)."))
+                if (existingMembers.size >= maxPlayers) {
+                    return Result.failure(IllegalStateException("Room $code is full (${existingMembers.size}/$maxPlayers)."))
                 }
             }
             val newMembers = (existingMembers + uid).distinct().take(8)
+            val team = preferredRole.toTeamString()
             roomRef.update(
                 mapOf(
                     "memberUids" to newMembers,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            roomRef.collection("players").document(uid).set(
+
+            // Sync memberUids across existing player and vault documents so list queries include the newcomer
+            val existingPlayers = roomRef.collection("players")
+                .whereArrayContains("memberUids", existingMembers.firstOrNull() ?: uid)
+                .get().await()
+            val existingVaults = roomRef.collection("vaults")
+                .whereArrayContains("memberUids", existingMembers.firstOrNull() ?: uid)
+                .get().await()
+
+            val batch = db.batch()
+            existingPlayers.documents.forEach { doc ->
+                batch.update(doc.reference, mapOf("memberUids" to newMembers, "updatedAt" to FieldValue.serverTimestamp()))
+            }
+            existingVaults.documents.forEach { doc ->
+                batch.update(doc.reference, mapOf("memberUids" to newMembers, "updatedAt" to FieldValue.serverTimestamp()))
+            }
+            batch.set(
+                roomRef.collection("players").document(uid),
                 mapOf(
                     "userId" to uid,
                     "displayName" to sanitizeDisplayName(profile.displayName),
                     "memberUids" to newMembers,
-                    "role" to preferredRole.name,
+                    "role" to if (preferredRole == MatchRole.MALL_COP) "MALL_COP" else "BOOTLEGGER",
+                    "team" to team,
                     "ready" to true,
                     "playerState" to "ROAMING",
                     "posX" to 0.0,
-                    "posZ" to 18.0,
+                    "posZ" to 26.0,
                     "yaw" to 0.0,
                     "equippedHat" to profile.equippedHat,
+                    "outfitHex" to if (team == "GUARD") "#4DA3FF" else "#2CE5A7",
+                    "isDisguised" to false,
+                    "carryingItemId" to "",
+                    "carryingFake" to false,
+                    "emote" to "",
+                    "pingX" to 0.0,
+                    "pingZ" to 0.0,
+                    "pingType" to "",
+                    "lastHeartbeatMs" to System.currentTimeMillis(),
                     "lastCallout" to "",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            )
+            batch.commit().await()
             Result.success(code)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateRoomConfig(
+        roomCode: String,
+        maxPlayers: Int,
+        guardCount: Int,
+        botBackfill: Boolean
+    ): Result<Unit> {
+        var path = "rooms/$roomCode"
+        return try {
+            requireUserId()
+            val safeMax = maxPlayers.coerceIn(2, 8)
+            val safeGuards = guardCount.coerceIn(1, (safeMax - 1).coerceAtMost(4))
+            val safeThieves = (safeMax - safeGuards).coerceIn(1, 7)
+            val ref = db.collection("rooms").document(roomCode)
+            path = ref.path
+            ref.update(
+                mapOf(
+                    "maxPlayers" to safeMax.toLong(),
+                    "guardCount" to safeGuards.toLong(),
+                    "thiefCount" to safeThieves.toLong(),
+                    "botBackfill" to botBackfill,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun assignPlayerRole(roomCode: String, targetUid: String, role: MatchRole): Result<Unit> {
+        var path = "rooms/$roomCode/players/$targetUid"
+        return try {
+            requireUserId()
+            val safeRole = if (role == MatchRole.MALL_COP) "MALL_COP" else "BOOTLEGGER"
+            val team = if (role == MatchRole.MALL_COP) "GUARD" else "THIEF"
+            db.collection("rooms").document(roomCode).collection("players").document(targetUid)
+                .update(
+                    mapOf(
+                        "role" to safeRole,
+                        "team" to team,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -617,6 +727,164 @@ class BootlegRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    fun observeRoomVaults(roomCode: String): Flow<List<VaultCaseDoc>> = flow {
+        val uid = requireUserId()
+        val path = "rooms/$roomCode/vaults"
+        emitAll(
+            db.collection("rooms").document(roomCode).collection("vaults")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { it.toObjects(VaultCaseDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    val toLog = fsErr ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeChannelMessages(roomCode: String, channel: ChatChannel): Flow<List<RoomMessage>> = flow {
+        val uid = requireUserId()
+        val path = "rooms/$roomCode/messages"
+        emitAll(
+            db.collection("rooms").document(roomCode).collection("messages")
+                .whereArrayContains("memberUids", uid)
+                .whereEqualTo("channel", channel.wireName)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(RoomMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                        .takeLast(40)
+                }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    // Quietly ignore denied channel switch race during lobby role reassignment
+                    emit(emptyList())
+                }
+        )
+    }
+
+    suspend fun pushLocalPlayerState(
+        roomCode: String,
+        x: Float,
+        z: Float,
+        yaw: Float,
+        playerState: String,
+        outfitHex: String,
+        isDisguised: Boolean,
+        carryingItemId: String,
+        carryingFake: Boolean,
+        emote: String,
+        lastCallout: String,
+        pingX: Float = 0f,
+        pingZ: Float = 0f,
+        pingType: String = ""
+    ) {
+        val uid = auth.currentUser?.uid ?: return
+        try {
+            db.collection("rooms").document(roomCode).collection("players").document(uid)
+                .update(
+                    mapOf(
+                        "posX" to x.toDouble().coerceIn(-44.0, 44.0),
+                        "posZ" to z.toDouble().coerceIn(-44.0, 44.0),
+                        "yaw" to yaw.toDouble().coerceIn(-999.0, 999.0),
+                        "playerState" to playerState,
+                        "outfitHex" to outfitHex.take(16),
+                        "isDisguised" to isDisguised,
+                        "carryingItemId" to carryingItemId.take(40),
+                        "carryingFake" to carryingFake,
+                        "emote" to emote.take(20),
+                        "pingX" to pingX.toDouble().coerceIn(-44.0, 44.0),
+                        "pingZ" to pingZ.toDouble().coerceIn(-44.0, 44.0),
+                        "pingType" to pingType.take(20),
+                        "lastHeartbeatMs" to System.currentTimeMillis(),
+                        "lastCallout" to lastCallout.take(120),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+        } catch (_: Exception) {
+            // Non-fatal throttled sync frame
+        }
+    }
+
+    suspend fun pushVaultState(
+        roomCode: String,
+        vaultId: String,
+        vaultStatus: String,
+        alarmTriggered: Boolean,
+        thiefUid: String,
+        forgeryGrade: String,
+        fakeBase64: String
+    ) {
+        try {
+            db.collection("rooms").document(roomCode).collection("vaults").document(vaultId)
+                .update(
+                    mapOf(
+                        "vaultStatus" to vaultStatus,
+                        "alarmTriggered" to alarmTriggered,
+                        "thiefUid" to thiefUid.take(128),
+                        "forgeryGrade" to forgeryGrade.take(32),
+                        "fakeImageBase64" to fakeBase64.take(195000),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun sendRoomMessage(
+        roomCode: String,
+        memberUids: List<String>,
+        senderName: String,
+        senderTeam: String,
+        channel: ChatChannel,
+        kind: String,
+        text: String,
+        pingX: Float = 0f,
+        pingZ: Float = 0f
+    ): Result<Unit> {
+        val cleanText = text.trim().take(120)
+        if (cleanText.isEmpty()) return Result.success(Unit)
+        var path = "rooms/$roomCode/messages"
+        return try {
+            val uid = requireUserId()
+            val msgId = "m_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val ref = db.collection("rooms").document(roomCode).collection("messages").document(msgId)
+            path = ref.path
+            val safeMembers = (memberUids + uid).distinct().take(8)
+            ref.set(
+                mapOf(
+                    "messageId" to msgId,
+                    "memberUids" to safeMembers,
+                    "channel" to channel.wireName,
+                    "senderUid" to uid,
+                    "senderName" to sanitizeDisplayName(senderName),
+                    "senderTeam" to if (senderTeam == "GUARD") "GUARD" else "THIEF",
+                    "kind" to kind,
+                    "text" to cleanText,
+                    "pingX" to pingX.toDouble().coerceIn(-44.0, 44.0),
+                    "pingZ" to pingZ.toDouble().coerceIn(-44.0, 44.0),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun startRoomMatch(roomCode: String): Result<Unit> {
         var path = "rooms/$roomCode"
         return try {
@@ -630,6 +898,9 @@ class BootlegRepository(private val db: FirebaseFirestore) {
                     "swappedCount" to 0L,
                     "activeEvent" to "NONE",
                     "winner" to "NONE",
+                    "alarmActive" to false,
+                    "alarmX" to 0.0,
+                    "alarmZ" to 0.0,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -639,6 +910,20 @@ class BootlegRepository(private val db: FirebaseFirestore) {
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun triggerRoomAlarm(roomCode: String, active: Boolean, x: Float, z: Float) {
+        try {
+            db.collection("rooms").document(roomCode).update(
+                mapOf(
+                    "alarmActive" to active,
+                    "alarmX" to x.toDouble().coerceIn(-44.0, 44.0),
+                    "alarmZ" to z.toDouble().coerceIn(-44.0, 44.0),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (_: Exception) {
         }
     }
 

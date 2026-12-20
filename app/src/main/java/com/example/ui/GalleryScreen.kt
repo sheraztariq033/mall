@@ -148,6 +148,9 @@ fun GalleryScreen(
                         MallItemType.SNEAKER -> R.drawable.img_item_sneaker
                         MallItemType.HANDBAG -> R.drawable.img_item_handbag
                         MallItemType.WATCH -> R.drawable.img_item_watch
+                        MallItemType.CROWN -> R.drawable.img_item_watch
+                        MallItemType.PORTRAIT -> R.drawable.img_item_sneaker
+                        MallItemType.VASE -> R.drawable.img_item_handbag
                     }
                     val fakeBmp = remember(entry.fakeImageBase64) {
                         ForgeryBitmapHelper.decodeBase64(entry.fakeImageBase64)

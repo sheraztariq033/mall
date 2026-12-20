@@ -63,7 +63,7 @@
       "properties": {
         "authorUid": { "type": "string" },
         "authorName": { "type": "string" },
-        "itemType": { "type": "string", "enum": ["SNEAKER", "HANDBAG", "WATCH"] },
+        "itemType": { "type": "string", "enum": ["SNEAKER", "HANDBAG", "WATCH", "CROWN", "PORTRAIT", "VASE"] },
         "title": { "type": "string" },
         "forgeryGrade": { "type": "string" },
         "matchScore": { "type": "integer" },
@@ -80,59 +80,99 @@
     },
     "MatchRoom": {
       "title": "MatchRoom",
-      "description": "Online 4-letter room code lobby and match synchronization document.",
+      "description": "Online 4-letter room code lobby with host-configurable team size, roles, and live match state.",
       "type": "object",
       "properties": {
         "roomCode": { "type": "string" },
         "hostUid": { "type": "string" },
         "status": { "type": "string", "enum": ["LOBBY", "PLAYING", "RECAP"] },
         "memberUids": { "type": "array" },
+        "maxPlayers": { "type": "integer" },
+        "guardCount": { "type": "integer" },
+        "thiefCount": { "type": "integer" },
+        "botBackfill": { "type": "boolean" },
+        "mapSeed": { "type": "integer" },
         "strikes": { "type": "integer" },
         "swappedCount": { "type": "integer" },
         "activeEvent": { "type": "string", "enum": ["NONE", "FLASH_SALE", "SELFIE_WALL", "LOCKDOWN"] },
         "winner": { "type": "string", "enum": ["NONE", "BOOTLEGGERS", "MALL_COPS"] },
+        "alarmActive": { "type": "boolean" },
+        "alarmX": { "type": "number" },
+        "alarmZ": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["roomCode", "hostUid", "status", "memberUids", "strikes", "swappedCount", "activeEvent", "winner", "createdAt", "updatedAt"]
+      "required": ["roomCode", "hostUid", "status", "memberUids", "maxPlayers", "guardCount", "thiefCount", "botBackfill", "mapSeed", "strikes", "swappedCount", "activeEvent", "winner", "alarmActive", "alarmX", "alarmZ", "createdAt", "updatedAt"]
     },
     "RoomPlayer": {
       "title": "RoomPlayer",
-      "description": "Player slot and live transform/state inside an online room.",
+      "description": "Player slot, live transform, disguise, emote, and tactical ping inside an online room.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "displayName": { "type": "string" },
         "memberUids": { "type": "array" },
         "role": { "type": "string", "enum": ["RANDOM", "BOOTLEGGER", "MALL_COP"] },
+        "team": { "type": "string", "enum": ["THIEF", "GUARD"] },
         "ready": { "type": "boolean" },
         "playerState": { "type": "string", "enum": ["ROAMING", "BLENDING", "DRAWING", "JAILED", "ESCAPED"] },
         "posX": { "type": "number" },
         "posZ": { "type": "number" },
         "yaw": { "type": "number" },
         "equippedHat": { "type": "string" },
+        "outfitHex": { "type": "string" },
+        "isDisguised": { "type": "boolean" },
+        "carryingItemId": { "type": "string" },
+        "carryingFake": { "type": "boolean" },
+        "emote": { "type": "string" },
+        "pingX": { "type": "number" },
+        "pingZ": { "type": "number" },
+        "pingType": { "type": "string" },
+        "lastHeartbeatMs": { "type": "integer" },
         "lastCallout": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "displayName", "memberUids", "role", "ready", "playerState", "posX", "posZ", "yaw", "equippedHat", "lastCallout", "createdAt", "updatedAt"]
+      "required": ["userId", "displayName", "memberUids", "role", "team", "ready", "playerState", "posX", "posZ", "yaw", "equippedHat", "outfitHex", "isDisguised", "carryingItemId", "carryingFake", "emote", "pingX", "pingZ", "pingType", "lastHeartbeatMs", "lastCallout", "createdAt", "updatedAt"]
     },
     "VaultCase": {
       "title": "VaultCase",
-      "description": "Synchronized display pedestal state holding a real item or finger-drawn bootleg.",
+      "description": "Synchronized display pedestal state holding a tiered luxury artifact or finger-drawn bootleg.",
       "type": "object",
       "properties": {
         "vaultId": { "type": "string" },
         "memberUids": { "type": "array" },
-        "itemType": { "type": "string", "enum": ["SNEAKER", "HANDBAG", "WATCH"] },
-        "vaultStatus": { "type": "string", "enum": ["REAL", "SWAPPED", "EXPOSED"] },
+        "itemId": { "type": "string" },
+        "itemType": { "type": "string", "enum": ["SNEAKER", "HANDBAG", "WATCH", "CROWN", "PORTRAIT", "VASE"] },
+        "rarity": { "type": "string", "enum": ["COMMON", "RARE", "EPIC", "LEGENDARY"] },
+        "vaultStatus": { "type": "string", "enum": ["REAL", "STOLEN_EMPTY", "SWAPPED", "EXPOSED"] },
+        "alarmTriggered": { "type": "boolean" },
         "thiefUid": { "type": "string" },
         "forgeryGrade": { "type": "string" },
         "fakeImageBase64": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["vaultId", "memberUids", "itemType", "vaultStatus", "thiefUid", "forgeryGrade", "fakeImageBase64", "createdAt", "updatedAt"]
+      "required": ["vaultId", "memberUids", "itemId", "itemType", "rarity", "vaultStatus", "alarmTriggered", "thiefUid", "forgeryGrade", "fakeImageBase64", "createdAt", "updatedAt"]
+    },
+    "RoomMessage": {
+      "title": "RoomMessage",
+      "description": "Dual-channel live chat, quick-chat, tactical ping, or emote event inside a room.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "channel": { "type": "string", "enum": ["ALL", "GUARD_RADIO", "THIEF_TEAM"] },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderTeam": { "type": "string", "enum": ["THIEF", "GUARD"] },
+        "kind": { "type": "string", "enum": ["TEXT", "QUICK", "PING", "EMOTE"] },
+        "text": { "type": "string" },
+        "pingX": { "type": "number" },
+        "pingZ": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messageId", "memberUids", "channel", "senderUid", "senderName", "senderTeam", "kind", "text", "pingX", "pingZ", "createdAt"]
     }
   },
   "firestore": {
@@ -150,15 +190,19 @@
     },
     "/rooms/{roomCode}": {
       "schema": { "$ref": "#/entities/MatchRoom" },
-      "description": "4-letter room code lobby and match coordination."
+      "description": "4-letter room code lobby, host team settings, and match coordination."
     },
     "/rooms/{roomCode}/players/{playerUid}": {
       "schema": { "$ref": "#/entities/RoomPlayer" },
-      "description": "Players participating in a room match."
+      "description": "Players participating in a live room match with transforms, disguises, and pings."
     },
     "/rooms/{roomCode}/vaults/{vaultId}": {
       "schema": { "$ref": "#/entities/VaultCase" },
-      "description": "Shared display case states and bootleg textures inside a room."
+      "description": "Shared tiered display case states and bootleg textures inside a room."
+    },
+    "/rooms/{roomCode}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RoomMessage" },
+      "description": "Channel-scoped real-time team chat, guard radio, pings, and emotes."
     }
   }
 }

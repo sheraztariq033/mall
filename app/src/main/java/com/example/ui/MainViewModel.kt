@@ -4,6 +4,7 @@ import android.graphics.Color as AndroidColor
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.BootlegRepository
+import com.example.data.ChatChannel
 import com.example.data.CosmeticCatalog
 import com.example.data.CosmeticCategory
 import com.example.data.CosmeticItem
@@ -14,13 +15,16 @@ import com.example.data.MallItemType
 import com.example.data.MatchRole
 import com.example.data.MatchRoom
 import com.example.data.RankTier
+import com.example.data.RoomMessage
 import com.example.data.RoomPlayer
 import com.example.data.UserProfile
+import com.example.data.VaultCaseDoc
 import com.example.game.BrushStyle
 import com.example.game.ForgeryBitmapHelper
 import com.example.game.ForgeryResult
 import com.example.game.ForgerySticker
 import com.example.game.ForgeryStroke
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -28,6 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -79,6 +84,12 @@ class MainViewModel(
     private val _roomPlayers = MutableStateFlow<List<RoomPlayer>>(emptyList())
     val roomPlayers: StateFlow<List<RoomPlayer>> = _roomPlayers.asStateFlow()
 
+    private val _roomVaults = MutableStateFlow<List<VaultCaseDoc>>(emptyList())
+    val roomVaults: StateFlow<List<VaultCaseDoc>> = _roomVaults.asStateFlow()
+
+    private val _chatMessages = MutableStateFlow<List<RoomMessage>>(emptyList())
+    val chatMessages: StateFlow<List<RoomMessage>> = _chatMessages.asStateFlow()
+
     private val _screen = MutableStateFlow(AppScreen.HUB)
     val screen: StateFlow<AppScreen> = _screen.asStateFlow()
 
@@ -99,6 +110,9 @@ class MainViewModel(
 
     private var roomJob: Job? = null
     private var roomPlayersJob: Job? = null
+    private var roomVaultsJob: Job? = null
+    private var roomChatJob: Job? = null
+    private var lastObservedTeam: String = ""
 
     init {
         if (isDemoMode || repository == null) {
@@ -138,7 +152,6 @@ class MainViewModel(
             LeaderboardEntry("lb4", "lb4", "LaceKing", "SILVER", 410L, 2L, 5L, "hat_none")
         ).sortedByDescending { it.rp }
 
-        // Local procedurally drawn knockoffs so Gallery voting works instantly in Demo Mode
         val sneakerFake = ForgeryBitmapHelper.renderForgery(
             MallItemType.SNEAKER,
             listOf(
@@ -147,12 +160,12 @@ class MainViewModel(
             ),
             listOf(ForgerySticker("😂", 0.58f, 0.42f))
         )
-        val bagFake = ForgeryBitmapHelper.renderForgery(
-            MallItemType.HANDBAG,
+        val crownFake = ForgeryBitmapHelper.renderForgery(
+            MallItemType.CROWN,
             listOf(
-                ForgeryStroke(listOf(0.28f to 0.48f, 0.72f to 0.48f, 0.50f to 0.72f, 0.28f to 0.48f), AndroidColor.parseColor("#00E5FF"), 0.05f, BrushStyle.GLITTER)
+                ForgeryStroke(listOf(0.22f to 0.68f, 0.34f to 0.32f, 0.50f to 0.54f, 0.66f to 0.30f, 0.78f to 0.68f), AndroidColor.parseColor("#FFB547"), 0.05f, BrushStyle.GLITTER)
             ),
-            listOf(ForgerySticker("👑", 0.50f, 0.58f))
+            listOf(ForgerySticker("💎", 0.50f, 0.56f))
         )
         val watchFake = ForgeryBitmapHelper.renderForgery(
             MallItemType.WATCH,
@@ -163,10 +176,10 @@ class MainViewModel(
         )
         _gallery.value = listOf(
             GalleryEntry("demo_g1", "bot1", "VoltGhost", "SNEAKER", "Air Wobble 99", sneakerFake.grade, sneakerFake.matchScore.toLong(), sneakerFake.base64Jpeg, 14L, 22L, 3L, emptyList()),
-            GalleryEntry("demo_g2", "bot2", "SwooshBandit", "HANDBAG", "Sussy Tote", bagFake.grade, bagFake.matchScore.toLong(), bagFake.base64Jpeg, 19L, 8L, 11L, emptyList()),
+            GalleryEntry("demo_g2", "bot2", "SwooshBandit", "CROWN", "Paper Ruby Crown", crownFake.grade, crownFake.matchScore.toLong(), crownFake.base64Jpeg, 29L, 11L, 7L, emptyList()),
             GalleryEntry("demo_g3", "bot3", "LaceKing", "WATCH", "Faulex Tick", watchFake.grade, watchFake.matchScore.toLong(), watchFake.base64Jpeg, 27L, 15L, 2L, emptyList())
         )
-        _toastMessage.value = "Demo Mode ready — test everything with no sign-in!"
+        _toastMessage.value = "Demo Mode ready — test the full Grand Botanical Gallery!"
     }
 
     private fun bootstrapCloud(repo: BootlegRepository) {
@@ -208,6 +221,7 @@ class MainViewModel(
             if (Math.random() < 0.72) MatchRole.BOOTLEGGER else MatchRole.MALL_COP
         } else _preferredRole.value
         _activeMatchRole.value = resolved
+        _chatMessages.value = emptyList()
         _screen.value = AppScreen.MATCH
     }
 
@@ -216,10 +230,20 @@ class MainViewModel(
             val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
             val code = buildString { repeat(4) { append(chars[Random.nextInt(chars.length)]) } }
             val p = _profile.value
-            _currentRoom.value = MatchRoom(id = code, roomCode = code, hostUid = p.userId, status = "LOBBY", memberUids = listOf(p.userId))
-            _roomPlayers.value = listOf(RoomPlayer(id = p.userId, userId = p.userId, displayName = p.displayName, role = _preferredRole.value.name, ready = true, equippedHat = p.equippedHat))
+            val role = if (_preferredRole.value == MatchRole.MALL_COP) MatchRole.MALL_COP else MatchRole.BOOTLEGGER
+            _currentRoom.value = MatchRoom(
+                id = code, roomCode = code, hostUid = p.userId, status = "LOBBY",
+                memberUids = listOf(p.userId), maxPlayers = 6L, guardCount = 2L, thiefCount = 4L, botBackfill = true
+            )
+            _roomPlayers.value = listOf(
+                RoomPlayer(
+                    id = p.userId, userId = p.userId, displayName = p.displayName,
+                    role = role.name, team = role.toTeamString(), ready = true, equippedHat = p.equippedHat
+                )
+            )
+            _chatMessages.value = emptyList()
             _screen.value = AppScreen.ROOM_LOBBY
-            _toastMessage.value = "Local Demo Room $code ready! Sign in for live online squads."
+            _toastMessage.value = "Demo Squad $code ready! Configure teams & launch."
             return
         }
         viewModelScope.launch {
@@ -227,7 +251,7 @@ class MainViewModel(
                 .onSuccess { code ->
                     attachRoomObservers(code)
                     _screen.value = AppScreen.ROOM_LOBBY
-                    _toastMessage.value = "Room $code created! Share it with friends."
+                    _toastMessage.value = "Room $code created! Pick team sizes or share code."
                 }
                 .onFailure { _toastMessage.value = it.localizedMessage ?: "Could not create room" }
         }
@@ -241,8 +265,18 @@ class MainViewModel(
                 return
             }
             val p = _profile.value
-            _currentRoom.value = MatchRoom(id = clean, roomCode = clean, hostUid = p.userId, status = "LOBBY", memberUids = listOf(p.userId))
-            _roomPlayers.value = listOf(RoomPlayer(id = p.userId, userId = p.userId, displayName = p.displayName, role = _preferredRole.value.name, ready = true, equippedHat = p.equippedHat))
+            val role = if (_preferredRole.value == MatchRole.MALL_COP) MatchRole.MALL_COP else MatchRole.BOOTLEGGER
+            _currentRoom.value = MatchRoom(
+                id = clean, roomCode = clean, hostUid = p.userId, status = "LOBBY",
+                memberUids = listOf(p.userId), maxPlayers = 6L, guardCount = 2L, thiefCount = 4L, botBackfill = true
+            )
+            _roomPlayers.value = listOf(
+                RoomPlayer(
+                    id = p.userId, userId = p.userId, displayName = p.displayName,
+                    role = role.name, team = role.toTeamString(), ready = true, equippedHat = p.equippedHat
+                )
+            )
+            _chatMessages.value = emptyList()
             _screen.value = AppScreen.ROOM_LOBBY
             _toastMessage.value = "Joined Demo Room $clean (AI bots enabled)."
             return
@@ -258,36 +292,227 @@ class MainViewModel(
         }
     }
 
+    fun updateRoomConfig(maxPlayers: Int, guardCount: Int, botBackfill: Boolean) {
+        val room = _currentRoom.value ?: return
+        val safeMax = maxPlayers.coerceIn(2, 8)
+        val safeGuards = guardCount.coerceIn(1, (safeMax - 1).coerceAtMost(4))
+        val safeThieves = (safeMax - safeGuards).coerceIn(1, 7)
+        if (isDemoMode || repository == null) {
+            _currentRoom.value = room.copy(
+                maxPlayers = safeMax.toLong(),
+                guardCount = safeGuards.toLong(),
+                thiefCount = safeThieves.toLong(),
+                botBackfill = botBackfill
+            )
+            return
+        }
+        viewModelScope.launch {
+            repository.updateRoomConfig(room.roomCode, safeMax, safeGuards, botBackfill)
+                .onFailure { _toastMessage.value = "Could not update team setup" }
+        }
+    }
+
+    fun assignPlayerRole(targetUid: String, role: MatchRole) {
+        val room = _currentRoom.value ?: return
+        val normalized = if (role == MatchRole.MALL_COP) MatchRole.MALL_COP else MatchRole.BOOTLEGGER
+        if (isDemoMode || repository == null) {
+            _roomPlayers.value = _roomPlayers.value.map {
+                if (it.userId == targetUid) it.copy(role = normalized.name, team = normalized.toTeamString()) else it
+            }
+            return
+        }
+        viewModelScope.launch {
+            repository.assignPlayerRole(room.roomCode, targetUid, normalized)
+                .onFailure { _toastMessage.value = "Could not switch role" }
+        }
+    }
+
     private fun attachRoomObservers(code: String) {
         val repo = repository ?: return
         roomJob?.cancel()
         roomPlayersJob?.cancel()
+        roomVaultsJob?.cancel()
+        roomChatJob?.cancel()
+        lastObservedTeam = ""
+
         roomJob = repo.observeRoom(code)
             .onEach { room ->
                 _currentRoom.value = room
                 if (room?.status == "PLAYING" && _screen.value == AppScreen.ROOM_LOBBY) {
-                    startQuickBotMatch()
+                    launchFromRoom()
                 }
             }
             .catch { err -> handleFlowError(err) }
             .launchIn(viewModelScope)
 
         roomPlayersJob = repo.observeRoomPlayers(code)
-            .onEach { _roomPlayers.value = it }
+            .onEach { players ->
+                _roomPlayers.value = players
+                val myUid = _profile.value.userId
+                val myTeam = players.firstOrNull { it.userId == myUid }?.team ?: "THIEF"
+                if (myTeam != lastObservedTeam) {
+                    lastObservedTeam = myTeam
+                    attachChatObserver(repo, code, myTeam)
+                }
+            }
             .catch { err -> handleFlowError(err) }
             .launchIn(viewModelScope)
+
+        roomVaultsJob = repo.observeRoomVaults(code)
+            .onEach { _roomVaults.value = it }
+            .catch { err -> handleFlowError(err) }
+            .launchIn(viewModelScope)
+    }
+
+    private fun attachChatObserver(repo: BootlegRepository, code: String, myTeam: String) {
+        roomChatJob?.cancel()
+        val teamChannel = if (myTeam == "GUARD") ChatChannel.GUARD_RADIO else ChatChannel.THIEF_TEAM
+        roomChatJob = combine(
+            repo.observeChannelMessages(code, ChatChannel.ALL),
+            repo.observeChannelMessages(code, teamChannel)
+        ) { allMsgs, teamMsgs ->
+            (allMsgs + teamMsgs)
+                .distinctBy { it.messageId }
+                .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                .takeLast(45)
+        }
+            .onEach { _chatMessages.value = it }
+            .catch { }
+            .launchIn(viewModelScope)
+    }
+
+    private fun launchFromRoom() {
+        val myUid = _profile.value.userId
+        val mySlot = _roomPlayers.value.firstOrNull { it.userId == myUid }
+        val resolved = when (mySlot?.role) {
+            "MALL_COP" -> MatchRole.MALL_COP
+            "BOOTLEGGER" -> MatchRole.BOOTLEGGER
+            else -> if (mySlot?.team == "GUARD") MatchRole.MALL_COP else MatchRole.BOOTLEGGER
+        }
+        _activeMatchRole.value = resolved
+        _screen.value = AppScreen.MATCH
     }
 
     fun startRoomMatch() {
         val code = _currentRoom.value?.roomCode ?: return
         if (isDemoMode || repository == null) {
-            startQuickBotMatch()
+            launchFromRoom()
             return
         }
         viewModelScope.launch {
             repository.startRoomMatch(code)
-                .onSuccess { startQuickBotMatch() }
+                .onSuccess { launchFromRoom() }
                 .onFailure { _toastMessage.value = "Failed to launch squad match" }
+        }
+    }
+
+    fun sendRoomChat(
+        channel: ChatChannel,
+        kind: String,
+        text: String,
+        pingX: Float = 0f,
+        pingZ: Float = 0f
+    ) {
+        val trimmed = text.trim().take(120)
+        if (trimmed.isEmpty()) return
+        val prof = _profile.value
+        val myTeam = _activeMatchRole.value.toTeamString()
+        val safeChannel = when (channel) {
+            ChatChannel.ALL -> ChatChannel.ALL
+            ChatChannel.GUARD_RADIO -> if (myTeam == "GUARD") ChatChannel.GUARD_RADIO else ChatChannel.THIEF_TEAM
+            ChatChannel.THIEF_TEAM -> if (myTeam == "THIEF") ChatChannel.THIEF_TEAM else ChatChannel.GUARD_RADIO
+        }
+        val room = _currentRoom.value
+        if (isDemoMode || repository == null || room == null) {
+            val localMsg = RoomMessage(
+                id = "local_${System.currentTimeMillis()}",
+                messageId = "local_${System.currentTimeMillis()}",
+                memberUids = listOf(prof.userId),
+                channel = safeChannel.wireName,
+                senderUid = prof.userId,
+                senderName = prof.displayName,
+                senderTeam = myTeam,
+                kind = kind,
+                text = trimmed,
+                pingX = pingX.toDouble(),
+                pingZ = pingZ.toDouble(),
+                createdAt = Timestamp.now()
+            )
+            _chatMessages.value = (_chatMessages.value + localMsg).takeLast(45)
+            return
+        }
+        viewModelScope.launch {
+            repository.sendRoomMessage(
+                roomCode = room.roomCode,
+                memberUids = room.memberUids,
+                senderName = prof.displayName,
+                senderTeam = myTeam,
+                channel = safeChannel,
+                kind = kind,
+                text = trimmed,
+                pingX = pingX,
+                pingZ = pingZ
+            )
+        }
+    }
+
+    fun pushLivePlayerState(
+        x: Float,
+        z: Float,
+        yaw: Float,
+        playerState: String,
+        outfitHex: String,
+        isDisguised: Boolean,
+        carryingItemId: String,
+        carryingFake: Boolean,
+        emote: String,
+        lastCallout: String,
+        pingX: Float = 0f,
+        pingZ: Float = 0f,
+        pingType: String = ""
+    ) {
+        val code = _currentRoom.value?.roomCode ?: return
+        val repo = repository ?: return
+        if (isDemoMode) return
+        viewModelScope.launch {
+            repo.pushLocalPlayerState(
+                roomCode = code, x = x, z = z, yaw = yaw, playerState = playerState,
+                outfitHex = outfitHex, isDisguised = isDisguised, carryingItemId = carryingItemId,
+                carryingFake = carryingFake, emote = emote, lastCallout = lastCallout,
+                pingX = pingX, pingZ = pingZ, pingType = pingType
+            )
+        }
+    }
+
+    fun pushVaultUpdate(
+        vaultId: String,
+        vaultStatus: String,
+        alarmTriggered: Boolean,
+        forgeryGrade: String = "",
+        fakeBase64: String = ""
+    ) {
+        val code = _currentRoom.value?.roomCode ?: return
+        val repo = repository ?: return
+        if (isDemoMode) return
+        viewModelScope.launch {
+            repo.pushVaultState(
+                roomCode = code,
+                vaultId = vaultId,
+                vaultStatus = vaultStatus,
+                alarmTriggered = alarmTriggered,
+                thiefUid = _profile.value.userId,
+                forgeryGrade = forgeryGrade,
+                fakeBase64 = fakeBase64
+            )
+        }
+    }
+
+    fun pushRoomAlarm(active: Boolean, x: Float, z: Float) {
+        val code = _currentRoom.value?.roomCode ?: return
+        val repo = repository ?: return
+        if (isDemoMode) return
+        viewModelScope.launch {
+            repo.triggerRoomAlarm(code, active, x, z)
         }
     }
 
@@ -295,15 +520,22 @@ class MainViewModel(
         val code = _currentRoom.value?.roomCode
         roomJob?.cancel()
         roomPlayersJob?.cancel()
+        roomVaultsJob?.cancel()
+        roomChatJob?.cancel()
+        lastObservedTeam = ""
         _currentRoom.value = null
         _roomPlayers.value = emptyList()
+        _roomVaults.value = emptyList()
+        _chatMessages.value = emptyList()
         _screen.value = AppScreen.HUB
         if (code != null && !isDemoMode && repository != null) {
             viewModelScope.launch { repository.leaveRoom(code) }
         }
     }
 
-    fun exitMatchToHub() { _screen.value = AppScreen.HUB }
+    fun exitMatchToHub() {
+        _screen.value = AppScreen.HUB
+    }
 
     fun onMatchFinished(recap: MatchRecapData) {
         _lastRecap.value = recap
