@@ -33,11 +33,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Accept Android SDK licenses
         run: |
@@ -75,7 +75,13 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee gradle-debug.log || {
+            echo "=== GRADLE FAILURE SUMMARY ==="
+            grep -n -C 8 -E "FAILURE:|What went wrong:|Caused by:|e: " gradle-debug.log | head -n 120 || true
+            exit 1
+          }
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
@@ -114,12 +120,12 @@ jobs:
         if: steps.check_signing.outputs.has_signing == 'true'
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         if: steps.check_signing.outputs.has_signing == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Accept Android SDK licenses
         if: steps.check_signing.outputs.has_signing == 'true'
@@ -154,7 +160,13 @@ jobs:
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee gradle-release.log || {
+            echo "=== GRADLE FAILURE SUMMARY ==="
+            grep -n -C 8 -E "FAILURE:|What went wrong:|Caused by:|e: " gradle-release.log | head -n 120 || true
+            exit 1
+          }
 
       - name: Upload Release APK artifact
         if: steps.check_signing.outputs.has_signing == 'true'
