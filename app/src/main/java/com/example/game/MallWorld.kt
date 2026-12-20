@@ -43,6 +43,14 @@ data class ExitGateSpot(
     val id: String,
     val label: String,
     val x: Float,
+    val z: Float,
+    val facingAxisZ: Boolean = true
+)
+
+data class StashSpot(
+    val id: String,
+    val label: String,
+    val x: Float,
     val z: Float
 )
 
@@ -113,8 +121,10 @@ object MallWorld {
     const val FOUNTAIN_Z = 0f
     const val FOUNTAIN_RADIUS = 3.2f
     const val JAIL_X = -21f
-    const val JAIL_Z = 27f
-    const val JAIL_RADIUS = 3.8f
+    const val JAIL_Z = 27.2f
+    const val JAIL_DOOR_X = -21f
+    const val JAIL_DOOR_Z = 20.6f
+    const val JAIL_RADIUS = 4.2f
 
     private fun hexToRgb(hex: Long): FloatArray = floatArrayOf(
         ((hex shr 16) and 0xFF) / 255f,
@@ -184,12 +194,22 @@ object MallWorld {
         add(WallBox(18.3f, 18.8f, -14.2f, -10.2f, 3.5f, booth))
         add(WallBox(18.3f, 18.8f, 11.2f, 15.2f, 3.5f, booth))
 
-        // Security Holding Cell (SW corner)
-        add(WallBox(-26f, -16f, 22.0f, 22.6f, 4.6f, glass, isGlass = true))
-        add(WallBox(-16.0f, -15.4f, 22.0f, 32f, 4.6f, glass, isGlass = true))
-        for (bx in listOf(-25f, -23.3f, -21.6f, -19.9f, -18.2f, -16.5f)) {
-            add(WallBox(bx - 0.12f, bx + 0.12f, 21.9f, 22.4f, 4.6f, darkTrim))
+        // Fixed Security Jail Cell (SW corner — heavy steel bars + concrete walls)
+        // Back South & West walls
+        add(WallBox(-26.4f, -15.6f, 32.0f, 32.6f, 4.8f, darkTrim))
+        add(WallBox(-26.4f, -25.8f, 22.0f, 32.6f, 4.8f, darkTrim))
+        // East barred partition
+        add(WallBox(-16.0f, -15.4f, 22.0f, 32.4f, 4.8f, glass, isGlass = true))
+        for (bz in listOf(22.6f, 24.4f, 26.2f, 28.0f, 29.8f, 31.6f)) {
+            add(WallBox(-15.9f, -15.5f, bz - 0.14f, bz + 0.14f, 4.8f, darkTrim))
         }
+        // North front barred wall (low glass + thick steel bars)
+        add(WallBox(-26.2f, -15.8f, 22.0f, 22.5f, 4.8f, glass, isGlass = true))
+        for (bx in listOf(-25.4f, -24.1f, -22.8f, -21.5f, -20.2f, -18.9f, -17.6f, -16.3f)) {
+            add(WallBox(bx - 0.14f, bx + 0.14f, 21.95f, 22.45f, 4.8f, darkTrim))
+        }
+        // Top jail beam header
+        add(WallBox(-26.5f, -15.3f, 21.8f, 22.6f, 0.55f, darkTrim))
     }
 
     // 14 Tiered Luxury Vaults across Atrium, West Wing, East Wing, and North Courtyard
@@ -241,8 +261,19 @@ object MallWorld {
     )
 
     val exitGates: List<ExitGateSpot> = listOf(
-        ExitGateSpot("exit_n", "NORTH GARDEN EXIT", 0f, -36.4f),
-        ExitGateSpot("exit_s", "SOUTH EXIT", 0f, 36.4f)
+        ExitGateSpot("exit_n", "NORTH EXIT", 0f, -36.4f, facingAxisZ = true),
+        ExitGateSpot("exit_s", "SOUTH EXIT", 0f, 36.4f, facingAxisZ = true),
+        ExitGateSpot("exit_w", "WEST EXIT", -36.4f, -4.0f, facingAxisZ = false),
+        ExitGateSpot("exit_e", "EAST EXIT", 36.4f, -4.0f, facingAxisZ = false)
+    )
+
+    val stashSpots: List<StashSpot> = listOf(
+        StashSpot("stash_1", "Planter N-W", -7.8f, -5.6f),
+        StashSpot("stash_2", "Planter S-E", 7.8f, 5.6f),
+        StashSpot("stash_3", "West Alcove", -27.5f, -4.5f),
+        StashSpot("stash_4", "East Alcove", 27.5f, -4.5f),
+        StashSpot("stash_5", "Rose Hedge W", -14.0f, -19.2f),
+        StashSpot("stash_6", "Entrance Pot", 9.0f, 25.0f)
     )
 
     val neonSigns: List<NeonSign> = listOf(

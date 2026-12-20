@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Icon
@@ -309,6 +311,39 @@ fun MatchScreen(
                 }
         )
 
+        // 3D-to-2D Projected Waypoint Markers (Exits, Jail, Fitting Room, Stash, Overhead Emotes/Bubbles)
+        WorldMarkersOverlay(markers = hud.worldMarkers)
+
+        // Carry / Throw Status Banner (Center-Top)
+        val carryBannerText = when {
+            hud.isThrownToJail -> "THROWN INTO JAIL!"
+            hud.isBeingCarried -> "CAUGHT BY ${hud.carriedByName.ifBlank { "GUARD" }} — CARRYING TO JAIL!"
+            hud.playerCarryingName.isNotEmpty() -> "CARRYING ${hud.playerCarryingName.uppercase()} — GO TO JAIL & THROW!"
+            else -> ""
+        }
+        if (carryBannerText.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 64.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(AccentRed.copy(alpha = 0.90f))
+                    .border(1.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = carryBannerText,
+                    fontFamily = DisplayMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
         // TOP-LEFT: Minimal Translucent Status Pills + Feed Chip
         Column(
             modifier = Modifier
@@ -372,8 +407,16 @@ fun MatchScreen(
                 }
                 if (hud.carryingItem != null) {
                     StatusChip(
-                        text = if (hud.carryingFake) "FAKE" else hud.carryingItemLabel.ifBlank { hud.carryingItem!!.name.take(4) }.take(9),
-                        tint = if (hud.carryingFake) AccentMint else AccentAmber
+                        text = when {
+                            hud.isConcealingPackage -> "HIDDEN"
+                            hud.carryingFake -> "FAKE"
+                            else -> hud.carryingItemLabel.ifBlank { hud.carryingItem!!.name.take(4) }.take(9)
+                        },
+                        tint = when {
+                            hud.isConcealingPackage -> AccentBlue
+                            hud.carryingFake -> AccentMint
+                            else -> AccentAmber
+                        }
                     )
                 }
             }
@@ -545,6 +588,16 @@ fun MatchScreen(
                         testTag = "flare_button"
                     ) { simulation.popFlashFlare() }
 
+                    if (hud.carryingItem != null) {
+                        CompactHudChip(
+                            icon = if (hud.isConcealingPackage) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                            label = if (hud.isConcealingPackage) "SHOW" else "HIDE",
+                            active = hud.isConcealingPackage,
+                            activeTint = AccentBlue,
+                            testTag = "hide_package_button"
+                        ) { simulation.toggleConcealPackage() }
+                    }
+
                     if (hud.canCopyDisguise) {
                         CompactHudChip(
                             icon = Icons.Filled.AutoAwesome,
@@ -597,7 +650,11 @@ fun MatchScreen(
                     ContextActionType.DRAW_FAKE -> "DRAW"
                     ContextActionType.SWAP_FAKE -> "SWAP"
                     ContextActionType.STEAL -> "STEAL"
+                    ContextActionType.STASH_LOOT -> "STASH"
+                    ContextActionType.RETRIEVE_STASH -> "GRAB"
+                    ContextActionType.SEARCH_STASH -> "SEIZE"
                     ContextActionType.ARREST -> "CATCH"
+                    ContextActionType.THROW_JAIL -> "THROW"
                     ContextActionType.INSPECT_CASE -> "CHECK"
                     ContextActionType.RESCUE -> "FREE"
                     ContextActionType.EXTRACT -> "EXIT"
@@ -809,10 +866,10 @@ fun MatchScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("How to Play", style = MaterialTheme.typography.headlineMedium, color = AccentMint)
-                        Text("1. Explore the Grand Botanical Gallery: West Pop-Art Wing, East Couture Wing, central Fountain, and North Garden Courtyard with 14 rare items.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                        Text("2. Rare, Epic & Legendary cases use timing-ring alarm locks — tap CRACK inside the green zone or Guards hear the alarm.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                        Text("3. Use COPY near shoppers to steal a disguise, toss a DECOY to lure Guards, or pop a FLASH flare to dazzle them.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                        Text("4. Open COMMS for private team radio/squad chat, quick callouts, location PINGS, and POSE emotes.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text("1. Explore the Grand Botanical Gallery: 14 rare luxury items across West Pop-Art, East Couture, central Fountain, and North Garden Courtyard.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text("2. Tap HIDE when carrying loot to act like a normal shopper, or STASH items inside hidden planter crates around the gallery.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text("3. Follow floating EXIT beacons to all 4 glowing exit gates. When Guards catch Thieves, they lift them overhead and throw them into the barred Jail cell.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text("4. Rare cases use timing-ring alarm locks. Use COPY, DECOY, FLASH flares, COMMS radio/squad chat, and 8 animated POSE emotes.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                         PrimaryPillButton(
                             text = "Got It",
                             modifier = Modifier.fillMaxWidth(),
@@ -925,6 +982,8 @@ private fun GlassRadar(hud: MatchHudState) {
                     "VAULT_FAKE" -> AccentMint to 4.2f
                     "VAULT_EXPOSED" -> AccentRed to 4.4f
                     "FIT" -> AccentBlue to 3.4f
+                    "STASH" -> AccentAmber.copy(alpha = 0.65f) to 3.0f
+                    "STASH_FULL" -> Color(0xFFFF8C24) to 4.4f
                     "EXIT" -> AccentMint to 4.4f
                     "JAIL" -> AccentRed to 3.8f
                     "COP" -> AccentBlue to 4.5f

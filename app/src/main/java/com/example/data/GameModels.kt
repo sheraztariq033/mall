@@ -123,10 +123,13 @@ enum class ChatChannel(val wireName: String, val label: String) {
 enum class PlayerEmote(val wireName: String, val label: String, val emoji: String) {
     NONE("", "", ""),
     WAVE("WAVE", "Wave", "👋"),
-    PHONE("PHONE", "Scroll", "📱"),
+    DANCE("DANCE", "Dance", "💃"),
+    LAUGH("LAUGH", "Laugh", "😂"),
     SELFIE("SELFIE", "Selfie", "🤳"),
-    LOOK("LOOK", "Inspect", "👀"),
-    SHRUG("SHRUG", "Shrug", "🤷");
+    PHONE("PHONE", "Scroll", "📱"),
+    LOOK("LOOK", "Peek", "👀"),
+    SHRUG("SHRUG", "Shrug", "🤷"),
+    SALUTE("SALUTE", "Salute", "🫡");
 
     companion object {
         fun fromRaw(raw: String): PlayerEmote =

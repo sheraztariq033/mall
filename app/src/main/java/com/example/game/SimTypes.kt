@@ -7,7 +7,7 @@ import com.example.data.MatchRole
 import com.example.data.PlayerEmote
 
 enum class VaultState { REAL, STOLEN_EMPTY, SWAPPED, EXPOSED }
-enum class ActorState { ROAMING, BLENDING, DRAWING, JAILED, ESCAPED }
+enum class ActorState { ROAMING, BLENDING, DRAWING, CARRIED, THROWN, JAILED, ESCAPED }
 enum class NpcBehavior { STROLLING, ADMIRING_EXHIBIT, SITTING_BENCH, FOUNTAIN_LOOP, SELFIE, PANIC_RECORDING, STAMPEDE }
 enum class MallEvent(val banner: String) {
     NONE(""),
@@ -15,12 +15,36 @@ enum class MallEvent(val banner: String) {
     SELFIE_WALL("VIP SELFIE WAVE — LIGHTS FLASHING"),
     LOCKDOWN("LOCKDOWN — EXTRACT AT EXIT GATES")
 }
-enum class ContextActionType { NONE, STEAL, DRAW_FAKE, SWAP_FAKE, INSPECT_CASE, ARREST, RESCUE, EXTRACT }
+enum class ContextActionType {
+    NONE, STEAL, DRAW_FAKE, SWAP_FAKE, STASH_LOOT, RETRIEVE_STASH, SEARCH_STASH,
+    INSPECT_CASE, ARREST, THROW_JAIL, RESCUE, EXTRACT
+}
 
 data class ContextAction(
     val type: ContextActionType = ContextActionType.NONE,
     val targetId: String = "",
     val label: String = ""
+)
+
+data class SimStash(
+    val spot: StashSpot,
+    var hasItem: Boolean = false,
+    var vaultId: String = "",
+    var itemType: MallItemType? = null,
+    var itemId: String = "",
+    var itemLabel: String = "",
+    var fakeResult: ForgeryResult? = null,
+    var ownerId: String = ""
+)
+
+data class WorldMarker(
+    val id: String,
+    val label: String,
+    val kind: String,
+    val screenX: Float,
+    val screenY: Float,
+    val distMeters: Int,
+    val isOffscreen: Boolean
 )
 
 data class SimVault(
@@ -95,7 +119,12 @@ data class SimBot(
     val outfitRgb: FloatArray,
     val hatId: String,
     var lastBubble: String = "",
-    var bubbleTimer: Float = 0f
+    var bubbleTimer: Float = 0f,
+    var carryingBotId: String = "",
+    var carryingPlayer: Boolean = false,
+    var throwAnimTimer: Float = 0f,
+    var emote: PlayerEmote = PlayerEmote.NONE,
+    var emoteTimer: Float = 0f
 )
 
 data class RemoteHuman(
@@ -181,6 +210,12 @@ data class MatchHudState(
     val carryingItem: MallItemType? = null,
     val carryingItemLabel: String = "",
     val carryingFake: Boolean = false,
+    val isConcealingPackage: Boolean = false,
+    val playerCarryingName: String = "",
+    val isBeingCarried: Boolean = false,
+    val carriedByName: String = "",
+    val isThrownToJail: Boolean = false,
+    val activeStashCount: Int = 0,
     val activeEvent: MallEvent = MallEvent.NONE,
     val panicActive: Boolean = false,
     val sirenFlash: Float = 0f,
@@ -197,6 +232,7 @@ data class MatchHudState(
     val playerYaw: Float = 0f,
     val noiseRadius: Float = 0f,
     val radarBlips: List<RadarBlip> = emptyList(),
+    val worldMarkers: List<WorldMarker> = emptyList(),
     val inspectingVault: SimVault? = null,
     val showForgeryStudioFor: MallItemType? = null,
     val forgeryTargetVaultId: String = "",

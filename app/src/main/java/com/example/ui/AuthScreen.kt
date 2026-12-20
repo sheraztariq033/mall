@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.onGoogleSignInClicked
+import com.google.firebase.FirebaseApp
 import com.example.ui.theme.AccentAmber
 import com.example.ui.theme.AccentBlue
 import com.example.ui.theme.AccentMint
@@ -72,6 +73,13 @@ fun AuthScreen(
     val credentialManager = remember { CredentialManager.create(context) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    val firebaseReady = remember(context) {
+        try {
+            FirebaseApp.getApps(context).isNotEmpty()
+        } catch (_: Throwable) {
+            false
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -133,6 +141,10 @@ fun AuthScreen(
                         )
                     }
                     StatusChip("3RD-PERSON STEALTH HEIST", tint = AccentMint)
+                    StatusChip(
+                        text = if (firebaseReady) "FIREBASE READY" else "OFFLINE ONLY",
+                        tint = if (firebaseReady) AccentMint else AccentAmber
+                    )
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(

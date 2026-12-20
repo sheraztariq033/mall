@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,10 +18,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -53,9 +56,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.ALL_QUICK_CALLOUTS
@@ -66,6 +71,7 @@ import com.example.data.PlayerEmote
 import com.example.data.RoomMessage
 import com.example.data.THIEF_QUICK_CALLOUTS
 import com.example.game.AlarmUnlockState
+import com.example.game.WorldMarker
 import com.example.ui.theme.AccentAmber
 import com.example.ui.theme.AccentBlue
 import com.example.ui.theme.AccentMint
@@ -81,6 +87,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 @Composable
@@ -526,29 +533,101 @@ fun EmoteStripPopup(
 ) {
     val emotes = remember { PlayerEmote.entries.filter { it != PlayerEmote.NONE } }
     GlassPanel(
-        modifier = modifier,
+        modifier = modifier.widthIn(max = 420.dp),
         color = GlassSurfaceFrosted,
         cornerRadius = 999.dp,
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
     ) {
         Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             emotes.forEach { emote ->
-                Box(
+                Column(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .size(48.dp)
-                        .clip(CircleShape)
+                        .height(48.dp)
+                        .widthIn(min = 48.dp)
+                        .clip(RoundedCornerShape(999.dp))
                         .background(GlassSurfaceHigh)
                         .clickable { onPickEmote(emote) }
+                        .padding(horizontal = 8.dp)
                         .testTag("emote_${emote.wireName.lowercase()}"),
-                    contentAlignment = Alignment.Center
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    Text(emote.emoji, fontSize = 20.sp)
+                    Text(emote.emoji, fontSize = 18.sp, lineHeight = 18.sp)
+                    Text(
+                        text = emote.label.uppercase().take(6),
+                        fontFamily = DisplayMonoFamily,
+                        fontSize = 8.sp,
+                        lineHeight = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextSecondary,
+                        maxLines = 1
+                    )
                 }
             }
         }
     }
 }
+
+@Composable
+fun WorldMarkersOverlay(
+    markers: List<WorldMarker>,
+    modifier: Modifier = Modifier
+) {
+    if (markers.isEmpty()) return
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val widthPx = with(density) { maxWidth.toPx() }
+        val heightPx = with(density) { maxHeight.toPx() }
+
+        markers.forEach { marker ->
+            val (accent, bgAlpha, isBubble) = when (marker.kind) {
+                "EXIT" -> Triple(AccentMint, 0.84f, false)
+                "JAIL" -> Triple(AccentRed, 0.88f, false)
+                "FIT" -> Triple(AccentBlue, 0.84f, false)
+                "STASH" -> Triple(AccentAmber, 0.84f, false)
+                "EMOTE" -> Triple(AccentAmber, 0.90f, true)
+                "BUBBLE" -> Triple(TextPrimary, 0.86f, true)
+                else -> Triple(TextSecondary, 0.78f, false)
+            }
+            val text = if (isBubble || marker.distMeters <= 0) {
+                marker.label
+            } else {
+                "${marker.label} ${marker.distMeters}m"
+            }
+            val halfW = with(density) { (if (isBubble) 56.dp else 44.dp).toPx() }
+            val halfH = with(density) { 14.dp.toPx() }
+            val xPx = (marker.screenX * widthPx - halfW).roundToInt()
+            val yPx = (marker.screenY * heightPx - halfH).roundToInt()
+
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(xPx, yPx) }
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(BgObsidian.copy(alpha = bgAlpha))
+                    .border(
+                        width = if (marker.isOffscreen) 1.5.dp else 1.dp,
+                        color = accent.copy(alpha = if (marker.isOffscreen) 0.95f else 0.70f),
+                        shape = RoundedCornerShape(999.dp)
+                    )
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (marker.isOffscreen && !isBubble) "▸ $text" else text,
+                    fontFamily = if (isBubble) MaterialTheme.typography.labelSmall.fontFamily else DisplayMonoFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (isBubble) 11.sp else 10.sp,
+                    color = if (marker.kind == "BUBBLE") TextPrimary else accent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+

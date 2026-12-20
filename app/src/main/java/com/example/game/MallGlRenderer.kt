@@ -233,17 +233,36 @@ class MallGlRenderer(
         // Velvet Stanchions around Legendary cases
         drawStanchions()
 
-        // Exit Gate Arches
+        // Exit Gate Arches with Towering Emerald Beacons (4 sides: N, S, W, E)
         val exitPulse = 0.72f + 0.28f * sin(animTime * 4f)
         for (gate in MallWorld.exitGates) {
-            val er = if (isLockdown) 1.0f else 0.17f
-            val eg = if (isLockdown) 0.71f else 0.90f
-            val eb = if (isLockdown) 0.28f else 0.65f
-            drawBox(gate.x, 2.3f, gate.z, 5.4f, 4.6f, 0.30f, er * exitPulse, eg * exitPulse, eb * exitPulse, 0.32f, unlit = true)
-            drawBox(gate.x - 2.8f, 2.4f, gate.z, 0.4f, 4.8f, 0.5f, er, eg, eb, 1f, unlit = true)
-            drawBox(gate.x + 2.8f, 2.4f, gate.z, 0.4f, 4.8f, 0.5f, er, eg, eb, 1f, unlit = true)
-            drawBox(gate.x, 4.7f, gate.z, 6.0f, 0.4f, 0.6f, 0.14f, 0.17f, 0.24f, 1f, unlit = false)
+            val er = if (isLockdown) 1.0f else 0.14f
+            val eg = if (isLockdown) 0.76f else 0.94f
+            val eb = if (isLockdown) 0.24f else 0.62f
+            val yawDeg = if (gate.facingAxisZ) 0f else 90f
+            push()
+            Matrix.setIdentityM(curMat, 0)
+            Matrix.translateM(curMat, 0, gate.x, 0f, gate.z)
+            Matrix.rotateM(curMat, 0, yawDeg, 0f, 1f, 0f)
+            // Floor threshold mat + towering translucent doorway energy curtain
+            drawLocalBox(0f, 0.03f, 0f, 6.2f, 0.06f, 2.2f, er, eg, eb, 0.52f, unlit = true)
+            drawLocalBox(0f, 2.4f, 0f, 5.6f, 4.8f, 0.34f, er * exitPulse, eg * exitPulse, eb * exitPulse, 0.42f, unlit = true)
+            // Left / right glowing pillars + top header
+            drawLocalBox(-2.9f, 2.7f, 0f, 0.46f, 5.4f, 0.56f, er, eg, eb, 1f, unlit = true)
+            drawLocalBox(2.9f, 2.7f, 0f, 0.46f, 5.4f, 0.56f, er, eg, eb, 1f, unlit = true)
+            drawLocalBox(0f, 5.05f, 0f, 6.4f, 0.58f, 0.68f, 0.09f, 0.12f, 0.18f, 1f, unlit = false)
+            drawLocalBox(0f, 5.08f, 0.38f, 3.8f, 0.34f, 0.12f, er, eg, eb, 1f, unlit = true)
+            drawLocalBox(0f, 5.08f, -0.38f, 3.8f, 0.34f, 0.12f, er, eg, eb, 1f, unlit = true)
+            // Tall light beacon spire reaching upward so Exits are unmistakable from far away
+            drawLocalBox(0f, 7.6f, 0f, 0.48f, 5.2f, 0.48f, er, eg, eb, 0.42f * exitPulse, unlit = true)
+            pop()
         }
+
+        // Fixed Security Jail Cell Details (floor slab, bench, hazard stripe, header beacon)
+        drawJailCellDetails()
+
+        // Hidden Stash Spot Crates/Markers
+        drawStashSpots()
 
         // Fitting Rooms
         for (fit in MallWorld.fittingRooms) {
@@ -309,15 +328,18 @@ class MallGlRenderer(
                 hasBag = npc.hasBag, bagRgb = npc.bagRgb, isCop = false,
                 isBlending = npc.behavior == NpcBehavior.SELFIE || npc.behavior == NpcBehavior.ADMIRING_EXHIBIT,
                 hasPhoneFlash = npc.isFlashing, carryingLoot = false, carryingFake = false,
-                hatId = "hat_none", emote = PlayerEmote.NONE, isPlayer = false, isGrounded = true
+                hatId = "hat_none", emote = PlayerEmote.NONE, isPlayer = false, isGrounded = true,
+                isCarryingOverhead = false, isCarriedPose = false, isTumbling = false
             )
         }
 
-        // Articulated Bots
+        // Articulated Bots (supports overhead Guard carry & parabolic Jail throw!)
         for (bot in simulation.bots) {
             if (bot.state == ActorState.ESCAPED) continue
+            val botY = simulation.getBotRenderY(bot)
+            val botCarrying = bot.carryingPlayer || bot.carryingBotId.isNotEmpty()
             drawArticulatedHuman(
-                x = bot.x, y = 0f, z = bot.z, yawRad = bot.yaw, walkPhase = bot.walkPhase,
+                x = bot.x, y = botY, z = bot.z, yawRad = bot.yaw, walkPhase = bot.walkPhase,
                 speedNorm = bot.speedNorm, leanRad = bot.speedNorm * 0.12f, turnTiltRad = 0f, squash = 0f,
                 heightScale = if (bot.isCop) 1.03f else 1.0f, skinRgb = bot.skinRgb, hairRgb = bot.hairRgb,
                 shirtRgb = bot.outfitRgb, pantsRgb = if (bot.isCop) COP_PANTS else DARK_JEANS,
@@ -325,7 +347,10 @@ class MallGlRenderer(
                 hasBag = bot.carryingRealType != null && !bot.carryingFake, bagRgb = GOLD_LOOT,
                 isCop = bot.isCop, isBlending = false, hasPhoneFlash = bot.stunTimer > 0f,
                 carryingLoot = bot.carryingRealType != null && !bot.carryingFake, carryingFake = bot.carryingFake,
-                hatId = bot.hatId, emote = PlayerEmote.NONE, isPlayer = false, isGrounded = true
+                hatId = bot.hatId, emote = bot.emote, isPlayer = false, isGrounded = botY < 0.1f,
+                isCarryingOverhead = botCarrying || bot.throwAnimTimer > 0f,
+                isCarriedPose = bot.state == ActorState.CARRIED,
+                isTumbling = bot.state == ActorState.THROWN
             )
         }
 
@@ -341,12 +366,16 @@ class MallGlRenderer(
                 hasBag = false, bagRgb = GOLD_LOOT, isCop = rh.isCop,
                 isBlending = rh.state == ActorState.BLENDING, hasPhoneFlash = rh.emote == PlayerEmote.SELFIE,
                 carryingLoot = rh.carryingLoot, carryingFake = rh.carryingFake,
-                hatId = rh.hatId, emote = rh.emote, isPlayer = false, isGrounded = true
+                hatId = rh.hatId, emote = rh.emote, isPlayer = false, isGrounded = true,
+                isCarryingOverhead = false, isCarriedPose = rh.state == ActorState.CARRIED,
+                isTumbling = rh.state == ActorState.THROWN
             )
         }
 
-        // Local Player articulated 3rd-person human (with copied shopper disguise!)
+        // Local Player articulated 3rd-person human (with copied disguise, concealed package, carry/throw!)
         if (simulation.playerState != ActorState.ESCAPED) {
+            val showLoot = simulation.carryingItem != null && simulation.carryingFake == null && !simulation.isConcealingPackage
+            val showFake = simulation.carryingFake != null && !simulation.isConcealingPackage
             drawArticulatedHuman(
                 x = simulation.playerX, y = simulation.playerY, z = simulation.playerZ,
                 yawRad = simulation.playerBodyYaw, walkPhase = simulation.walkBobPhase,
@@ -360,14 +389,17 @@ class MallGlRenderer(
                 shoeRgb = simulation.copiedShoeRgb ?: (if (simulation.playerRole == MatchRole.MALL_COP) BOOT_BLACK else MINT_SNEAKER),
                 hasBag = simulation.isDisguised, bagRgb = GOLD_LOOT,
                 isCop = simulation.playerRole == MatchRole.MALL_COP,
-                isBlending = simulation.isBlending,
-                hasPhoneFlash = simulation.activeEmote == PlayerEmote.SELFIE || (simulation.isBlending && sin(animTime * 4f) > 0.88f),
-                carryingLoot = simulation.carryingItem != null && simulation.carryingFake == null,
-                carryingFake = simulation.carryingFake != null,
+                isBlending = simulation.isBlending || simulation.isConcealingPackage,
+                hasPhoneFlash = simulation.activeEmote == PlayerEmote.SELFIE || ((simulation.isBlending || simulation.isConcealingPackage) && sin(animTime * 4f) > 0.88f),
+                carryingLoot = showLoot,
+                carryingFake = showFake,
                 hatId = if (simulation.playerRole == MatchRole.MALL_COP && simulation.playerHat == "hat_none") "hat_siren" else simulation.playerHat,
                 emote = simulation.activeEmote,
                 isPlayer = true,
-                isGrounded = simulation.playerGrounded
+                isGrounded = simulation.playerGrounded && simulation.playerState != ActorState.CARRIED && simulation.playerState != ActorState.THROWN,
+                isCarryingOverhead = simulation.playerCarryingBotId.isNotEmpty() || simulation.playerThrowAnimTimer > 0f,
+                isCarriedPose = simulation.playerState == ActorState.CARRIED,
+                isTumbling = simulation.playerState == ActorState.THROWN
             )
         }
 
@@ -394,6 +426,145 @@ class MallGlRenderer(
                 drawTexturedBillboard(p.x, 1.98f + sin(animTime * 2.1f) * 0.07f, p.z, faceYawDeg, 1.08f, texId, 1f)
             }
         }
+
+        // Update 3D-to-2D projected screen-space waypoints (Exits, Jail, Fit, Stash, Emote bubbles!)
+        computeWorldMarkers()
+    }
+
+    private fun drawJailCellDetails() {
+        // Concrete dark floor slab inside the fixed Jail cell
+        drawBox(MallWorld.JAIL_X, 0.025f, MallWorld.JAIL_Z, 10.2f, 0.05f, 10.2f, 0.16f, 0.18f, 0.22f, 1f, false)
+        // Prisoner wooden bench
+        drawBox(-24.2f, 0.42f, 29.8f, 1.2f, 0.14f, 3.6f, 0.48f, 0.34f, 0.20f, 1f, false)
+        drawBox(-24.2f, 0.20f, 29.8f, 0.9f, 0.38f, 3.2f, 0.14f, 0.16f, 0.20f, 1f, false)
+        // Hazard yellow/red caution stripe & drop-zone glow outside Jail door
+        val isCarrying = simulation.playerCarryingBotId.isNotEmpty()
+        val pulse = 0.6f + 0.4f * sin(animTime * 7f)
+        for (ix in -2..2) {
+            val isYellow = ix % 2 == 0
+            drawBox(MallWorld.JAIL_DOOR_X + ix * 1.4f, 0.03f, 21.4f, 1.2f, 0.05f, 0.55f, if (isYellow) 1f else 0.12f, if (isYellow) 0.72f else 0.13f, if (isYellow) 0.14f else 0.17f, 1f, true)
+        }
+        // Overhead glowing red "JAIL" sign beam above the barred gate
+        drawBox(MallWorld.JAIL_DOOR_X, 5.15f, 22.2f, 5.4f, 0.62f, 0.38f, 1f * pulse, 0.20f, 0.28f, 1f, true)
+        // Tall beacon when Guard carries a prisoner or a teammate is jailed
+        val anyJailed = simulation.bots.any { it.state == ActorState.JAILED } || simulation.playerState == ActorState.JAILED
+        if (isCarrying || anyJailed) {
+            drawBox(MallWorld.JAIL_DOOR_X, 0.04f, MallWorld.JAIL_DOOR_Z, 3.8f * pulse, 0.06f, 3.8f * pulse, 1f, 0.24f, 0.32f, 0.36f, true)
+            drawBox(MallWorld.JAIL_X, 6.8f, MallWorld.JAIL_Z, 0.45f, 4.8f, 0.45f, 1f, 0.24f, 0.32f, 0.42f * pulse, true)
+        }
+    }
+
+    private fun drawStashSpots() {
+        for (st in simulation.stashes) {
+            val s = st.spot
+            // Subtle wooden drop crate / planter hideaway
+            drawBox(s.x, 0.22f, s.z, 0.85f, 0.44f, 0.85f, 0.34f, 0.26f, 0.18f, 1f, false)
+            if (st.hasItem) {
+                val pulse = 0.6f + 0.4f * sin(animTime * 5f)
+                drawBox(s.x, 0.48f, s.z, 0.62f, 0.24f, 0.62f, 1f, 0.72f, 0.22f, 0.92f * pulse, true)
+            } else if (simulation.playerRole == MatchRole.BOOTLEGGER && simulation.carryingItem != null) {
+                drawBox(s.x, 0.48f, s.z, 0.56f, 0.06f, 0.56f, 0.17f, 0.90f, 0.65f, 0.60f, true)
+            }
+        }
+    }
+
+    private fun projectToScreen(wx: Float, wy: Float, wz: Float): Triple<Float, Float, Boolean> {
+        val v = floatArrayOf(wx, wy, wz, 1f)
+        val out = FloatArray(4)
+        Matrix.multiplyMV(out, 0, vpMatrix, 0, v, 0)
+        val w = out[3]
+        if (w <= 0.05f) {
+            // Behind camera -> mirror horizontally to bottom edge so offscreen arrow points properly
+            val rx = (-out[0] / (-w).coerceAtLeast(0.1f)).coerceIn(-1f, 1f)
+            return Triple(0.5f + rx * 0.44f, 0.88f, true)
+        }
+        val ndcX = out[0] / w
+        val ndcY = out[1] / w
+        val sx = 0.5f + ndcX * 0.5f
+        val sy = 0.5f - ndcY * 0.5f
+        val off = sx < 0.05f || sx > 0.95f || sy < 0.08f || sy > 0.90f
+        return Triple(sx.coerceIn(0.06f, 0.94f), sy.coerceIn(0.11f, 0.86f), off)
+    }
+
+    private fun computeWorldMarkers() {
+        val list = mutableListOf<WorldMarker>()
+        val px = simulation.playerX
+        val pz = simulation.playerZ
+
+        // 1. All Exit Gates (so player NEVER loses track of exits!)
+        val showAllExits = simulation.playerRole == MatchRole.BOOTLEGGER
+        if (showAllExits) {
+            for (g in MallWorld.exitGates) {
+                val dist = hypot(g.x - px, g.z - pz).toInt()
+                val (sx, sy, off) = projectToScreen(g.x, 4.6f, g.z)
+                list.add(WorldMarker(g.id, "EXIT", "EXIT", sx, sy, dist, off))
+            }
+        }
+
+        // 2. Fixed Jail Cell beacon
+        val carryingPrisoner = simulation.playerCarryingBotId.isNotEmpty()
+        val anyJailed = simulation.bots.any { it.state == ActorState.JAILED } || simulation.playerState == ActorState.JAILED
+        if (carryingPrisoner || anyJailed || simulation.playerRole == MatchRole.MALL_COP) {
+            val dist = hypot(MallWorld.JAIL_DOOR_X - px, MallWorld.JAIL_DOOR_Z - pz).toInt()
+            val (sx, sy, off) = projectToScreen(MallWorld.JAIL_DOOR_X, 5.2f, MallWorld.JAIL_DOOR_Z)
+            list.add(WorldMarker("jail_cell", if (carryingPrisoner) "THROW HERE" else "JAIL", "JAIL", sx, sy, dist, off))
+        }
+
+        // 3. Nearest Fitting Room when Thief carries un-forged loot
+        if (simulation.playerRole == MatchRole.BOOTLEGGER && simulation.carryingItem != null && simulation.carryingFake == null) {
+            val nearestFit = MallWorld.fittingRooms.minByOrNull { hypot(it.x - px, it.z - pz) }
+            if (nearestFit != null) {
+                val dist = hypot(nearestFit.x - px, nearestFit.z - pz).toInt()
+                val (sx, sy, off) = projectToScreen(nearestFit.x, 3.0f, nearestFit.z)
+                list.add(WorldMarker(nearestFit.id, "FITTING ROOM", "FIT", sx, sy, dist, off))
+            }
+        }
+
+        // 4. Nearby Stash Spots (empty when holding loot, full anytime!)
+        for (st in simulation.stashes) {
+            val distF = hypot(st.spot.x - px, st.spot.z - pz)
+            if ((st.hasItem && distF < 18f) || (simulation.playerRole == MatchRole.BOOTLEGGER && simulation.carryingItem != null && distF < 12f)) {
+                val (sx, sy, off) = projectToScreen(st.spot.x, 1.4f, st.spot.z)
+                if (!off) {
+                    list.add(WorldMarker(st.spot.id, if (st.hasItem) "STASHED" else "STASH", "STASH", sx, sy, distF.toInt(), false))
+                }
+            }
+        }
+
+        // 5. Overhead Emote & Speech Bubbles (Local Player, Remote Humans, Bots)
+        if (simulation.activeEmote != PlayerEmote.NONE) {
+            val (sx, sy, off) = projectToScreen(simulation.playerX, simulation.playerY + 2.45f, simulation.playerZ)
+            if (!off) {
+                list.add(WorldMarker("em_player", "${simulation.activeEmote.emoji} ${simulation.activeEmote.label}", "EMOTE", sx, sy, 0, false))
+            }
+        }
+        for (bot in simulation.bots) {
+            if (bot.state == ActorState.ESCAPED) continue
+            val bubble = when {
+                bot.emote != PlayerEmote.NONE -> "${bot.emote.emoji} ${bot.emote.label}"
+                bot.bubbleTimer > 0f && bot.lastBubble.isNotBlank() -> bot.lastBubble
+                else -> continue
+            }
+            val dist = hypot(bot.x - px, bot.z - pz)
+            if (dist < 24f) {
+                val (sx, sy, off) = projectToScreen(bot.x, simulation.getBotRenderY(bot) + 2.4f, bot.z)
+                if (!off) list.add(WorldMarker("em_${bot.id}", bubble, "BUBBLE", sx, sy, dist.toInt(), false))
+            }
+        }
+        for (rh in simulation.remoteHumans.values) {
+            val bubble = when {
+                rh.emote != PlayerEmote.NONE -> "${rh.emote.emoji} ${rh.displayName}"
+                rh.bubbleTimer > 0f && rh.lastCallout.isNotBlank() -> rh.lastCallout
+                else -> continue
+            }
+            val dist = hypot(rh.x - px, rh.z - pz)
+            if (dist < 30f) {
+                val (sx, sy, off) = projectToScreen(rh.x, 2.4f, rh.z)
+                if (!off) list.add(WorldMarker("em_${rh.userId}", bubble, "BUBBLE", sx, sy, dist.toInt(), false))
+            }
+        }
+
+        simulation.worldMarkers = list
     }
 
     private fun drawFountain() {
@@ -497,7 +668,8 @@ class MallGlRenderer(
         skinRgb: FloatArray, hairRgb: FloatArray, shirtRgb: FloatArray, pantsRgb: FloatArray,
         shoeRgb: FloatArray, hasBag: Boolean, bagRgb: FloatArray, isCop: Boolean,
         isBlending: Boolean, hasPhoneFlash: Boolean, carryingLoot: Boolean, carryingFake: Boolean,
-        hatId: String, emote: PlayerEmote, isPlayer: Boolean, isGrounded: Boolean
+        hatId: String, emote: PlayerEmote, isPlayer: Boolean, isGrounded: Boolean,
+        isCarryingOverhead: Boolean, isCarriedPose: Boolean, isTumbling: Boolean
     ) {
         val yawDeg = Math.toDegrees(yawRad.toDouble()).toFloat()
         val shadowScale = (1f - (y * 0.24f)).coerceIn(0.45f, 1.05f) * heightScale
@@ -514,15 +686,31 @@ class MallGlRenderer(
         }
 
         val moveAmp = speedNorm.coerceIn(0f, 1.15f)
+        val danceBounce = if (emote == PlayerEmote.DANCE) abs(sin(animTime * 11f)) * 0.12f else 0f
+        val laughBounce = if (emote == PlayerEmote.LAUGH) abs(sin(animTime * 16f)) * 0.06f else 0f
         val idleBreath = sin(walkPhase * 1.1f) * 0.014f * (1f - moveAmp.coerceAtMost(1f))
-        val strideBounce = abs(sin(walkPhase)) * 0.06f * moveAmp
-        val hipSwing = if (isCop) 0f else if (isGrounded) sin(walkPhase) * 34f * moveAmp else 20f
+        val strideBounce = abs(sin(walkPhase)) * 0.06f * moveAmp + danceBounce + laughBounce
+        val kickPhase = if (isCarriedPose) sin(animTime * 15f) * 44f else 0f
+        val hipSwing = when {
+            isCarriedPose -> kickPhase
+            isCop -> 0f
+            isGrounded -> sin(walkPhase) * 34f * moveAmp
+            else -> 20f
+        }
         val armSwing = if (isCop) 0f else sin(walkPhase) * 32f * moveAmp
-        val copDeckHeight = if (isCop) 0.20f else 0f
+        val copDeckHeight = if (isCop && !isCarriedPose && !isTumbling) 0.20f else 0f
 
         Matrix.setIdentityM(curMat, 0)
         Matrix.translateM(curMat, 0, x, y + copDeckHeight, z)
         Matrix.rotateM(curMat, 0, yawDeg, 0f, 1f, 0f)
+        if (isCarriedPose) {
+            // Lie horizontally above the Guard's head, wriggling!
+            Matrix.rotateM(curMat, 0, 88f, 0f, 0f, 1f)
+            Matrix.rotateM(curMat, 0, sin(animTime * 12f) * 14f, 1f, 0f, 0f)
+        } else if (isTumbling) {
+            // Spin mid-air while being hurled into Jail!
+            Matrix.rotateM(curMat, 0, animTime * 420f, 1f, 0.35f, 0.5f)
+        }
         Matrix.scaleM(curMat, 0, heightScale * (1f + squash * 0.55f), heightScale * (1f - squash), heightScale * (1f + squash * 0.55f))
 
         if (isCop) {
@@ -552,7 +740,12 @@ class MallGlRenderer(
 
         push()
         Matrix.translateM(curMat, 0, 0f, 0.86f + strideBounce + idleBreath, 0f)
-        Matrix.rotateM(curMat, 0, Math.toDegrees(turnTiltRad.toDouble()).toFloat(), 0f, 0f, -1f)
+        val emoteTwist = when (emote) {
+            PlayerEmote.DANCE -> sin(animTime * 9f) * 20f
+            PlayerEmote.LOOK -> sin(animTime * 5f) * 24f
+            else -> 0f
+        }
+        Matrix.rotateM(curMat, 0, Math.toDegrees(turnTiltRad.toDouble()).toFloat() + emoteTwist, 0f, 0f, -1f)
         drawLocalBox(0f, 0.02f, 0f, 0.34f, 0.16f, 0.21f, pantsRgb[0], pantsRgb[1], pantsRgb[2], 1f, false)
         drawLocalBox(0f, 0.085f, 0f, 0.355f, 0.045f, 0.225f, 0.10f, 0.11f, 0.14f, 1f, false)
         drawLeg(-0.105f, hipSwing, isGrounded, moveAmp, pantsRgb, shoeRgb)
@@ -560,7 +753,11 @@ class MallGlRenderer(
 
         push()
         Matrix.translateM(curMat, 0, 0f, 0.10f, 0f)
-        Matrix.rotateM(curMat, 0, -Math.toDegrees(leanRad.toDouble()).toFloat(), 1f, 0f, 0f)
+        val emoteLean = when (emote) {
+            PlayerEmote.LAUGH -> -18f + sin(animTime * 16f) * 10f
+            else -> -Math.toDegrees(leanRad.toDouble()).toFloat()
+        }
+        Matrix.rotateM(curMat, 0, emoteLean, 1f, 0f, 0f)
         drawLocalBox(0f, 0.14f, 0f, 0.36f, 0.26f, 0.22f, shirtRgb[0] * 0.94f, shirtRgb[1] * 0.94f, shirtRgb[2] * 0.94f, 1f, false)
         drawLocalBox(0f, 0.38f, 0f, 0.44f, 0.28f, 0.24f, shirtRgb[0], shirtRgb[1], shirtRgb[2], 1f, false)
         drawLocalBox(0f, 0.26f, -0.122f, 0.04f, 0.48f, 0.015f, 0.92f, 0.94f, 0.97f, 0.65f, false)
@@ -575,6 +772,9 @@ class MallGlRenderer(
         Matrix.translateM(curMat, 0, 0f, 0.56f, 0f)
         drawLocalBox(0f, 0.03f, 0f, 0.12f, 0.10f, 0.12f, skinRgb[0] * 0.92f, skinRgb[1] * 0.92f, skinRgb[2] * 0.92f, 1f, false)
         Matrix.translateM(curMat, 0, 0f, 0.19f, 0f)
+        if (emote == PlayerEmote.LOOK) {
+            Matrix.rotateM(curMat, 0, sin(animTime * 4f) * 35f, 0f, 1f, 0f)
+        }
         drawLocalBox(0f, 0f, 0f, 0.26f, 0.27f, 0.25f, skinRgb[0], skinRgb[1], skinRgb[2], 1f, false)
         drawLocalBox(-0.06f, 0.025f, -0.13f, 0.042f, 0.042f, 0.018f, 0.10f, 0.11f, 0.15f, 1f, false)
         drawLocalBox(0.06f, 0.025f, -0.13f, 0.042f, 0.042f, 0.018f, 0.10f, 0.11f, 0.15f, 1f, false)
@@ -598,17 +798,29 @@ class MallGlRenderer(
         }
         pop()
 
-        val waveBoost = if (emote == PlayerEmote.WAVE) 128f + sin(animTime * 14f) * 26f else null
         val leftArmAngle = when {
+            isCarryingOverhead -> 168f
+            isCarriedPose -> 115f + sin(animTime * 18f) * 35f
+            emote == PlayerEmote.DANCE -> 125f + sin(animTime * 11f) * 42f
+            emote == PlayerEmote.SHRUG -> 92f
+            emote == PlayerEmote.LAUGH -> 48f
             isCop -> 56f
             carryingLoot || carryingFake -> 52f
             isBlending || emote == PlayerEmote.PHONE -> 48f
             else -> -armSwing
         }
-        val rightArmAngle = waveBoost ?: when {
+        val rightArmAngle = when {
+            isCarryingOverhead -> 168f
+            isCarriedPose -> 115f - sin(animTime * 18f) * 35f
+            emote == PlayerEmote.WAVE -> 132f + sin(animTime * 14f) * 28f
+            emote == PlayerEmote.DANCE -> 125f - sin(animTime * 11f) * 42f
+            emote == PlayerEmote.SHRUG -> 92f
+            emote == PlayerEmote.SALUTE -> 118f
+            emote == PlayerEmote.LOOK -> 108f
+            emote == PlayerEmote.LAUGH -> 48f
             isCop -> 56f
             carryingLoot || carryingFake -> 52f
-            hasPhoneFlash || emote == PlayerEmote.SELFIE -> 72f
+            hasPhoneFlash || emote == PlayerEmote.SELFIE -> 76f
             isBlending || emote == PlayerEmote.PHONE -> 54f
             else -> armSwing
         }

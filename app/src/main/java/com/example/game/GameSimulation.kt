@@ -27,12 +27,31 @@ class GameSimulation(
     private val onAlarmTriggered: ((Boolean, Float, Float) -> Unit)? = null
 ) {
     val vaults: List<SimVault> = MallWorld.vaultSpots.map { SimVault(spot = it) }
+    val stashes: List<SimStash> = MallWorld.stashSpots.map { SimStash(spot = it) }
     val npcs: MutableList<SimNpc> = mutableListOf()
     val bots: MutableList<SimBot> = mutableListOf()
     val remoteHumans: MutableMap<String, RemoteHuman> = mutableMapOf()
     val decoys: MutableList<DecoyGadget> = mutableListOf()
     val flares: MutableList<FlashFlareFx> = mutableListOf()
     val pings: MutableList<TeamPingBeacon> = mutableListOf()
+
+    @Volatile var worldMarkers: List<WorldMarker> = emptyList()
+
+    data class TossArc(
+        val startX: Float,
+        val startY: Float,
+        val startZ: Float,
+        val endX: Float,
+        val endZ: Float,
+        var elapsed: Float = 0f,
+        val duration: Float = 0.85f
+    )
+    private val botTossArcs: MutableMap<String, TossArc> = mutableMapOf()
+    private var playerTossArc: TossArc? = null
+    var carriedByBotId: String = ""
+    var playerCarryingBotId: String = ""
+    var isConcealingPackage: Boolean = false
+    var playerThrowAnimTimer: Float = 0f
 
     // Player physical state
     var playerX = 0f
@@ -477,6 +496,7 @@ class GameSimulation(
         if (flareCooldown > 0f) flareCooldown = (flareCooldown - dt).coerceAtLeast(0f)
         if (alarmActiveTimer > 0f) alarmActiveTimer = (alarmActiveTimer - dt).coerceAtLeast(0f)
         if (calloutTimer > 0f) calloutTimer = (calloutTimer - dt).coerceAtLeast(0f)
+        if (playerThrowAnimTimer > 0f) playerThrowAnimTimer = (playerThrowAnimTimer - dt).coerceAtLeast(0f)
         if (emoteTimer > 0f) {
             emoteTimer -= dt
             if (emoteTimer <= 0f) activeEmote = PlayerEmote.NONE
@@ -521,15 +541,56 @@ class GameSimulation(
             if (eventTimer <= 0f) activeEvent = MallEvent.NONE
         }
 
-        // Player Movement & Physics
-        if (playerState != ActorState.DRAWING && playerState != ActorState.JAILED && pendingForgeryFor == null && unlockState == null) {
+        // Player Movement & Physics (including CARRIED overhead & THROWN arc to Jail!)
+        if (playerState == ActorState.CARRIED) {
+            val carrier = bots.firstOrNull { it.id == carriedByBotId }
+            if (carrier != null) {
+                playerX = carrier.x
+                playerZ = carrier.z
+                playerY = 2.45f + sin(carrier.walkPhase * 2f) * 0.06f
+                playerBodyYaw = carrier.yaw + PI.toFloat() * 0.5f
+                playerSpeedNorm = 0f
+                playerVx = 0f
+                playerVz = 0f
+            } else {
+                playerState = ActorState.ROAMING
+                playerY = 0f
+                carriedByBotId = ""
+            }
+        } else if (playerState == ActorState.THROWN) {
+            val arc = playerTossArc
+            if (arc != null) {
+                arc.elapsed += dt
+                val t = (arc.elapsed / arc.duration).coerceIn(0f, 1f)
+                playerX = arc.startX + (arc.endX - arc.startX) * t
+                playerZ = arc.startZ + (arc.endZ - arc.startZ) * t
+                playerY = arc.startY * (1f - t) + sin(t * PI.toFloat()) * 4.2f
+                playerBodyYaw += dt * 7.5f
+                if (t >= 1f) {
+                    playerTossArc = null
+                    playerY = 0f
+                    playerState = ActorState.JAILED
+                    playerX = MallWorld.JAIL_X
+                    playerZ = MallWorld.JAIL_Z
+                    landingSquash = 0.25f
+                    screenShake = 0.9f
+                    audio?.playArrestCatch()
+                    statusFeed = "Thrown into the Security Jail! Pick the lock to escape."
+                }
+            } else {
+                playerState = ActorState.JAILED
+                playerY = 0f
+            }
+        } else if (playerState != ActorState.DRAWING && playerState != ActorState.JAILED && pendingForgeryFor == null && unlockState == null) {
+            val carrySlow = if (playerCarryingBotId.isNotEmpty()) 0.86f else 1f
             val maxSpeed = when {
                 playerRole == MatchRole.MALL_COP -> if (isSprinting) 9.0f else 6.2f
                 isBlending -> 2.35f
+                isConcealingPackage -> 3.65f
                 isCrouching -> 3.0f
                 isSprinting -> 8.2f
                 else -> 5.1f
-            } * if (speedBoostTimer > 0f) 1.32f else 1f
+            } * carrySlow * if (speedBoostTimer > 0f) 1.32f else 1f
 
             val forwardX = -sin(playerYaw)
             val forwardZ = -cos(playerYaw)
@@ -593,6 +654,32 @@ class GameSimulation(
             playerSpeedNorm = 0f
             playerLean = 0f
         }
+
+        // Update any bots currently being thrown in a parabolic arc into Jail
+        val finishedArcs = mutableListOf<String>()
+        for ((botId, arc) in botTossArcs) {
+            val b = bots.firstOrNull { it.id == botId }
+            if (b == null) {
+                finishedArcs.add(botId)
+                continue
+            }
+            arc.elapsed += dt
+            val t = (arc.elapsed / arc.duration).coerceIn(0f, 1f)
+            b.x = arc.startX + (arc.endX - arc.startX) * t
+            b.z = arc.startZ + (arc.endZ - arc.startZ) * t
+            b.yaw += dt * 7.5f
+            if (t >= 1f) {
+                b.state = ActorState.JAILED
+                b.x = arc.endX
+                b.z = arc.endZ
+                b.actionCooldown = 16f
+                b.lastBubble = "Oof! Jailed!"
+                b.bubbleTimer = 3f
+                audio?.playArrestCatch()
+                finishedArcs.add(botId)
+            }
+        }
+        finishedArcs.forEach { botTossArcs.remove(it) }
 
         // Smoothly interpolate remote real players
         updateRemoteHumans(dt)
@@ -778,10 +865,34 @@ class GameSimulation(
     private fun updateBots(dt: Float) {
         var highestSuspicion = 0f
         for (bot in bots) {
+            if (bot.emoteTimer > 0f) {
+                bot.emoteTimer -= dt
+                if (bot.emoteTimer <= 0f) bot.emote = PlayerEmote.NONE
+            }
+            if (bot.throwAnimTimer > 0f) bot.throwAnimTimer -= dt
             if (bot.bubbleTimer > 0f) bot.bubbleTimer -= dt
             if (bot.actionCooldown > 0f) bot.actionCooldown -= dt
             if (bot.investigateTimer > 0f) bot.investigateTimer -= dt
-            if (bot.state == ActorState.ESCAPED) continue
+            if (bot.state == ActorState.ESCAPED || bot.state == ActorState.THROWN) continue
+
+            if (bot.state == ActorState.CARRIED) {
+                if (playerCarryingBotId == bot.id) {
+                    bot.x = playerX
+                    bot.z = playerZ
+                    bot.yaw = playerBodyYaw + PI.toFloat() * 0.5f
+                    bot.speedNorm = 0f
+                } else {
+                    val carrier = bots.firstOrNull { it.carryingBotId == bot.id }
+                    if (carrier != null) {
+                        bot.x = carrier.x
+                        bot.z = carrier.z
+                        bot.yaw = carrier.yaw + PI.toFloat() * 0.5f
+                    } else {
+                        bot.state = ActorState.ROAMING
+                    }
+                }
+                continue
+            }
 
             if (bot.stunTimer > 0f) {
                 bot.stunTimer -= dt
@@ -796,11 +907,61 @@ class GameSimulation(
                     bot.z = 22f
                     bot.lastBubble = "Busted out!"
                     bot.bubbleTimer = 3f
+                    bot.emote = PlayerEmote.LAUGH
+                    bot.emoteTimer = 3f
                 }
                 continue
             }
 
             if (bot.isCop) {
+                // If this Bot Guard is carrying the PLAYER or a BOT THIEF overhead -> drive to fixed Jail & THROW them in!
+                if (bot.carryingPlayer || bot.carryingBotId.isNotEmpty()) {
+                    bot.goalX = MallWorld.JAIL_DOOR_X
+                    bot.goalZ = MallWorld.JAIL_DOOR_Z
+                    moveBotAlongGraph(bot, 4.95f, dt)
+                    val jailDoorDist = hypot(bot.x - MallWorld.JAIL_DOOR_X, bot.z - MallWorld.JAIL_DOOR_Z)
+                    if (jailDoorDist < 3.4f) {
+                        bot.throwAnimTimer = 0.7f
+                        bot.yaw = atan2(-(MallWorld.JAIL_X - bot.x), -(MallWorld.JAIL_Z - bot.z))
+                        if (bot.carryingPlayer) {
+                            bot.carryingPlayer = false
+                            carriedByBotId = ""
+                            playerState = ActorState.THROWN
+                            playerTossArc = TossArc(
+                                startX = bot.x,
+                                startY = 2.45f,
+                                startZ = bot.z,
+                                endX = MallWorld.JAIL_X + (Random.nextFloat() - 0.5f) * 2.2f,
+                                endZ = MallWorld.JAIL_Z + (Random.nextFloat() - 0.5f) * 2.2f
+                            )
+                            bot.lastBubble = "Into the slammer!"
+                            bot.bubbleTimer = 3f
+                            bot.emote = PlayerEmote.SALUTE
+                            bot.emoteTimer = 3f
+                            statusFeed = "${bot.name} is throwing you into Jail!"
+                        } else {
+                            val prisoner = bots.firstOrNull { it.id == bot.carryingBotId }
+                            bot.carryingBotId = ""
+                            if (prisoner != null) {
+                                prisoner.state = ActorState.THROWN
+                                botTossArcs[prisoner.id] = TossArc(
+                                    startX = bot.x,
+                                    startY = 2.45f,
+                                    startZ = bot.z,
+                                    endX = MallWorld.JAIL_X + (Random.nextFloat() - 0.5f) * 2.6f,
+                                    endZ = MallWorld.JAIL_Z + (Random.nextFloat() - 0.5f) * 2.6f
+                                )
+                                bot.lastBubble = "Booked!"
+                                bot.bubbleTimer = 2.5f
+                                bot.emote = PlayerEmote.SALUTE
+                                bot.emoteTimer = 2.5f
+                            }
+                        }
+                        bot.actionCooldown = 6f
+                    }
+                    continue
+                }
+
                 val pDist = hypot(playerX - bot.x, playerZ - bot.z)
                 val canSeePlayer = playerRole == MatchRole.BOOTLEGGER &&
                     playerState == ActorState.ROAMING &&
@@ -809,18 +970,30 @@ class GameSimulation(
 
                 if (canSeePlayer) {
                     val stealthMult = when {
-                        isDisguised && isBlending -> 0.16f
+                        isDisguised && isBlending -> 0.14f
+                        isConcealingPackage && isBlending -> 0.18f
+                        isConcealingPackage -> 0.24f
                         isDisguised -> 0.42f
                         isBlending -> 0.30f
                         else -> 1.0f
                     }
                     val rate = when {
-                        carryingItem != null && carryingFake == null -> 46f
+                        carryingItem != null && carryingFake == null && !isConcealingPackage -> 48f
+                        carryingItem != null && carryingFake == null && isConcealingPackage -> 12f
                         isSprinting -> 34f
                         !playerGrounded -> 28f
                         else -> 6f
                     } * stealthMult * (1f - (pDist / 22f).coerceIn(0f, 0.7f))
-                    bot.suspicionOnPlayer = (bot.suspicionOnPlayer + rate * dt).coerceIn(0f, 100f)
+                    // Very close pat-down check exposes a concealed package
+                    val closeCheckBoost = if (isConcealingPackage && carryingItem != null && pDist < 3.4f) 32f else 0f
+                    bot.suspicionOnPlayer = (bot.suspicionOnPlayer + (rate + closeCheckBoost) * dt).coerceIn(0f, 100f)
+
+                    if (isConcealingPackage && bot.suspicionOnPlayer >= 72f) {
+                        isConcealingPackage = false
+                        statusFeed = "${bot.name} spotted your hidden package!"
+                        bot.lastBubble = "Hey! What's under there?"
+                        bot.bubbleTimer = 2.8f
+                    }
                 } else {
                     bot.suspicionOnPlayer = (bot.suspicionOnPlayer - 14f * dt).coerceAtLeast(0f)
                 }
@@ -846,12 +1019,23 @@ class GameSimulation(
                 moveBotAlongGraph(bot, spd, dt)
 
                 if (playerRole == MatchRole.BOOTLEGGER && playerState == ActorState.ROAMING && bot.actionCooldown <= 0f) {
-                    if (pDist < 2.5f && playerY < 1.0f && (bot.suspicionOnPlayer >= 78f || (carryingItem != null && !isDisguised))) {
-                        jailPlayer()
-                        bot.actionCooldown = 14f
+                    val overtLoot = carryingItem != null && !isDisguised && !isConcealingPackage
+                    if (pDist < 2.4f && playerY < 1.0f && (bot.suspicionOnPlayer >= 78f || overtLoot)) {
+                        // Physically pick up the player overhead & carry to the fixed Jail cell!
+                        isConcealingPackage = false
+                        isBlending = false
+                        isSprinting = false
+                        playerState = ActorState.CARRIED
+                        carriedByBotId = bot.id
+                        bot.carryingPlayer = true
                         bot.suspicionOnPlayer = 0f
-                        bot.lastBubble = "Freeze! Caught ya!"
-                        bot.bubbleTimer = 3f
+                        bot.goalX = MallWorld.JAIL_DOOR_X
+                        bot.goalZ = MallWorld.JAIL_DOOR_Z
+                        screenShake = 0.65f
+                        audio?.playArrestCatch()
+                        bot.lastBubble = "Gotcha! Off to Jail!"
+                        bot.bubbleTimer = 3.2f
+                        statusFeed = "${bot.name} picked you up! Carrying to Jail..."
                     }
                 }
             } else {
@@ -902,6 +1086,8 @@ class GameSimulation(
                         bot.actionCooldown = 10f
                         bot.lastBubble = "Swap clean!"
                         bot.bubbleTimer = 2.5f
+                        bot.emote = if (Random.nextBoolean()) PlayerEmote.DANCE else PlayerEmote.LAUGH
+                        bot.emoteTimer = 3.2f
                         statusFeed = "${bot.name} swapped ${realVault.spot.label}!"
                     } else {
                         val node = MallWorld.navNodes.random()
@@ -1067,24 +1253,25 @@ class GameSimulation(
     }
 
     private fun updateContextAction() {
-        if (playerState == ActorState.JAILED || playerState == ActorState.DRAWING || unlockState != null) {
+        if (playerState == ActorState.JAILED || playerState == ActorState.CARRIED || playerState == ActorState.THROWN || playerState == ActorState.DRAWING || unlockState != null) {
             lastContext = ContextAction()
             return
         }
 
         if (playerRole == MatchRole.BOOTLEGGER) {
             val swapped = vaults.count { it.state == VaultState.SWAPPED || it.state == VaultState.EXPOSED }
-            if (activeEvent == MallEvent.LOCKDOWN || swapped >= 3 || carryingFake != null) {
+            // Exits open whenever you have swapped at least 1 vault, carry a fake, or during Lockdown!
+            if (activeEvent == MallEvent.LOCKDOWN || swapped >= 1 || carryingFake != null) {
                 for (gate in MallWorld.exitGates) {
-                    if (hypot(playerX - gate.x, playerZ - gate.z) < 4.5f) {
-                        lastContext = ContextAction(ContextActionType.EXTRACT, gate.id, "ESCAPE MALL")
+                    if (hypot(playerX - gate.x, playerZ - gate.z) < 5.0f) {
+                        lastContext = ContextAction(ContextActionType.EXTRACT, gate.id, "EXIT MALL")
                         return
                     }
                 }
             }
             if (carryingItem != null && carryingFake == null) {
                 for (fit in MallWorld.fittingRooms) {
-                    if (hypot(playerX - fit.x, playerZ - fit.z) < 4.0f) {
+                    if (hypot(playerX - fit.x, playerZ - fit.z) < 4.2f) {
                         lastContext = ContextAction(ContextActionType.DRAW_FAKE, fit.id, "DRAW FAKE")
                         return
                     }
@@ -1101,7 +1288,19 @@ class GameSimulation(
                     return
                 }
             }
-            if (carryingItem == null) {
+            // Stash stolen/fake package in a hidden planter alcove, or grab it back when clean
+            if (carryingItem != null) {
+                val emptyStash = stashes.firstOrNull { !it.hasItem && hypot(playerX - it.spot.x, playerZ - it.spot.z) < 3.6f }
+                if (emptyStash != null) {
+                    lastContext = ContextAction(ContextActionType.STASH_LOOT, emptyStash.spot.id, "STASH LOOT")
+                    return
+                }
+            } else {
+                val fullStash = stashes.firstOrNull { it.hasItem && hypot(playerX - it.spot.x, playerZ - it.spot.z) < 3.6f }
+                if (fullStash != null) {
+                    lastContext = ContextAction(ContextActionType.RETRIEVE_STASH, fullStash.spot.id, "GRAB STASH")
+                    return
+                }
                 val realVault = vaults.firstOrNull {
                     it.state == VaultState.REAL && hypot(playerX - it.spot.x, playerZ - it.spot.z) < 4.6f
                 }
@@ -1112,20 +1311,35 @@ class GameSimulation(
                     return
                 }
             }
-            val jailedBot = bots.firstOrNull { it.state == ActorState.JAILED && hypot(playerX - it.x, playerZ - it.z) < 4.8f }
+            val jailedBot = bots.firstOrNull { it.state == ActorState.JAILED && hypot(playerX - it.x, playerZ - it.z) < 5.5f }
             if (jailedBot != null) {
-                lastContext = ContextAction(ContextActionType.RESCUE, jailedBot.id, "RESCUE ${jailedBot.name}")
+                lastContext = ContextAction(ContextActionType.RESCUE, jailedBot.id, "FREE ${jailedBot.name}")
                 return
             }
         } else {
+            // If Guard player is carrying a caught Thief overhead -> throw inside Jail cell!
+            if (playerCarryingBotId.isNotEmpty()) {
+                val doorDist = hypot(playerX - MallWorld.JAIL_DOOR_X, playerZ - MallWorld.JAIL_DOOR_Z)
+                if (doorDist < 7.8f) {
+                    lastContext = ContextAction(ContextActionType.THROW_JAIL, playerCarryingBotId, "THROW IN JAIL")
+                } else {
+                    lastContext = ContextAction(ContextActionType.NONE, "", "CARRY TO JAIL")
+                }
+                return
+            }
+            val stuffedStash = stashes.firstOrNull { it.hasItem && hypot(playerX - it.spot.x, playerZ - it.spot.z) < 3.6f }
+            if (stuffedStash != null) {
+                lastContext = ContextAction(ContextActionType.SEARCH_STASH, stuffedStash.spot.id, "SEIZE STASH")
+                return
+            }
             val nearVault = vaults.firstOrNull { hypot(playerX - it.spot.x, playerZ - it.spot.z) < 4.5f && it.state == VaultState.SWAPPED }
             if (nearVault != null) {
                 lastContext = ContextAction(ContextActionType.INSPECT_CASE, nearVault.spot.id, "INSPECT CASE")
                 return
             }
-            val nearBot = bots.firstOrNull { !it.isCop && it.state != ActorState.JAILED && hypot(playerX - it.x, playerZ - it.z) < 3.6f }
+            val nearBot = bots.firstOrNull { !it.isCop && it.state != ActorState.JAILED && it.state != ActorState.CARRIED && it.state != ActorState.THROWN && hypot(playerX - it.x, playerZ - it.z) < 3.8f }
             if (nearBot != null) {
-                lastContext = ContextAction(ContextActionType.ARREST, nearBot.id, "ARREST ${nearBot.name}")
+                lastContext = ContextAction(ContextActionType.ARREST, nearBot.id, "PICK UP ${nearBot.name}")
                 return
             }
             val nearNpc = npcs.firstOrNull { hypot(playerX - it.x, playerZ - it.z) < 3.0f }
@@ -1160,6 +1374,7 @@ class GameSimulation(
             ContextActionType.DRAW_FAKE -> {
                 val item = carryingItem ?: return
                 playerState = ActorState.DRAWING
+                isConcealingPackage = false
                 pendingForgeryFor = carryingVaultId to item
                 audio?.playQuickChatPing()
             }
@@ -1180,10 +1395,57 @@ class GameSimulation(
                 carryingItemLabel = ""
                 carryingFake = null
                 carryingVaultId = ""
+                isConcealingPackage = false
                 swapsByPlayer += 1
                 totalLootValue += vault.spot.valueDollars
                 audio?.playSwapSuccess()
-                statusFeed = "Swapped ${vault.spot.label} (${fake.grade})!"
+                statusFeed = "Swapped ${vault.spot.label} (${fake.grade})! Exits are glowing!"
+            }
+            ContextActionType.STASH_LOOT -> {
+                val stash = stashes.firstOrNull { it.spot.id == action.targetId } ?: return
+                val item = carryingItem ?: return
+                stash.hasItem = true
+                stash.vaultId = carryingVaultId
+                stash.itemType = item
+                stash.itemId = carryingItemId
+                stash.itemLabel = carryingItemLabel
+                stash.fakeResult = carryingFake
+                stash.ownerId = "player"
+                carryingItem = null
+                carryingItemId = ""
+                carryingItemLabel = ""
+                carryingFake = null
+                carryingVaultId = ""
+                isConcealingPackage = false
+                audio?.playBlendToggle(true)
+                statusFeed = "Stashed in ${stash.spot.label}! You look 100% clean."
+            }
+            ContextActionType.RETRIEVE_STASH -> {
+                val stash = stashes.firstOrNull { it.spot.id == action.targetId && it.hasItem } ?: return
+                carryingVaultId = stash.vaultId
+                carryingItem = stash.itemType
+                carryingItemId = stash.itemId
+                carryingItemLabel = stash.itemLabel
+                carryingFake = stash.fakeResult
+                isConcealingPackage = true // Automatically tucked on pickup!
+                stash.hasItem = false
+                stash.itemType = null
+                stash.fakeResult = null
+                audio?.playVaultSteal()
+                statusFeed = "Grabbed ${carryingItemLabel} (concealed)."
+            }
+            ContextActionType.SEARCH_STASH -> {
+                val stash = stashes.firstOrNull { it.spot.id == action.targetId && it.hasItem } ?: return
+                val vault = vaults.firstOrNull { it.spot.id == stash.vaultId }
+                if (vault != null && vault.state == VaultState.STOLEN_EMPTY) {
+                    vault.state = VaultState.REAL
+                    onVaultChanged?.invoke(vault)
+                }
+                stash.hasItem = false
+                stash.itemType = null
+                stash.fakeResult = null
+                audio?.playShutterBurst()
+                statusFeed = "Confiscated stashed loot from ${stash.spot.label}!"
             }
             ContextActionType.INSPECT_CASE -> {
                 val vault = vaults.firstOrNull { it.spot.id == action.targetId } ?: return
@@ -1198,22 +1460,41 @@ class GameSimulation(
                     triggerPanicStampede(playerX, playerZ, "Innocent shopper arrested!")
                 } else {
                     val bot = bots.firstOrNull { it.id == action.targetId } ?: return
-                    bot.state = ActorState.JAILED
-                    bot.x = MallWorld.JAIL_X
-                    bot.z = MallWorld.JAIL_Z
-                    bot.actionCooldown = 14f
-                    arrestsByPlayer += 1
+                    bot.state = ActorState.CARRIED
+                    playerCarryingBotId = bot.id
+                    bot.lastBubble = "Put me down!!"
+                    bot.bubbleTimer = 4f
                     audio?.playArrestCatch()
-                    statusFeed = "Caught ${bot.name} ($arrestsByPlayer arrested)."
+                    statusFeed = "Picked up ${bot.name}! Carry them to the fixed Jail cell & THROW!"
                 }
+            }
+            ContextActionType.THROW_JAIL -> {
+                val bot = bots.firstOrNull { it.id == playerCarryingBotId } ?: return
+                playerCarryingBotId = ""
+                playerThrowAnimTimer = 0.7f
+                playerBodyYaw = atan2(-(MallWorld.JAIL_X - playerX), -(MallWorld.JAIL_Z - playerZ))
+                bot.state = ActorState.THROWN
+                botTossArcs[bot.id] = TossArc(
+                    startX = playerX,
+                    startY = 2.45f,
+                    startZ = playerZ,
+                    endX = MallWorld.JAIL_X + (Random.nextFloat() - 0.5f) * 2.5f,
+                    endZ = MallWorld.JAIL_Z + (Random.nextFloat() - 0.5f) * 2.5f
+                )
+                arrestsByPlayer += 1
+                triggerEmote(PlayerEmote.SALUTE)
+                audio?.playArrestCatch()
+                statusFeed = "Threw ${bot.name} into Jail! ($arrestsByPlayer jailed)"
             }
             ContextActionType.RESCUE -> {
                 val bot = bots.firstOrNull { it.id == action.targetId } ?: return
                 bot.state = ActorState.ROAMING
                 bot.x = -12f
                 bot.z = 22f
+                bot.emote = PlayerEmote.WAVE
+                bot.emoteTimer = 3f
                 audio?.playJailbreakEscape()
-                statusFeed = "Rescued ${bot.name} from Security."
+                statusFeed = "Rescued ${bot.name} from the Jail cell."
             }
             ContextActionType.EXTRACT -> {
                 escapedByPlayer = true
@@ -1274,6 +1555,23 @@ class GameSimulation(
         unlockState = null
     }
 
+    fun getBotRenderY(bot: SimBot): Float {
+        if (bot.state == ActorState.CARRIED) {
+            val phase = if (playerCarryingBotId == bot.id) walkBobPhase else {
+                bots.firstOrNull { it.carryingBotId == bot.id }?.walkPhase ?: animPhaseFallback(bot.id)
+            }
+            return 2.45f + sin(phase * 2f) * 0.06f
+        }
+        val arc = botTossArcs[bot.id]
+        if (arc != null) {
+            val t = (arc.elapsed / arc.duration).coerceIn(0f, 1f)
+            return arc.startY * (1f - t) + sin(t * PI.toFloat()) * 4.2f
+        }
+        return 0f
+    }
+
+    private fun animPhaseFallback(id: String): Float = id.hashCode().toFloat()
+
     private fun completeSteal(vault: SimVault) {
         vault.state = VaultState.STOLEN_EMPTY
         onVaultChanged?.invoke(vault)
@@ -1295,6 +1593,21 @@ class GameSimulation(
         statusFeed = "Fake ready (${result.grade}). Return to the vault."
     }
 
+    fun toggleConcealPackage() {
+        if (playerRole != MatchRole.BOOTLEGGER || carryingItem == null || playerState != ActorState.ROAMING) return
+        isConcealingPackage = !isConcealingPackage
+        if (isConcealingPackage) {
+            isSprinting = false
+            isBlending = true
+        }
+        audio?.playBlendToggle(isConcealingPackage)
+        statusFeed = if (isConcealingPackage) {
+            "Package hidden under coat! Act natural like an NPC."
+        } else {
+            "Package visible again."
+        }
+    }
+
     fun toggleBlend() {
         if (playerRole == MatchRole.MALL_COP || playerState == ActorState.JAILED) return
         isBlending = !isBlending
@@ -1306,9 +1619,13 @@ class GameSimulation(
     fun jailPlayer() {
         playerState = ActorState.JAILED
         isBlending = false
+        isConcealingPackage = false
         isSprinting = false
+        carriedByBotId = ""
+        playerTossArc = null
         playerX = MallWorld.JAIL_X
         playerZ = MallWorld.JAIL_Z
+        playerY = 0f
         playerVx = 0f
         playerVz = 0f
         screenShake = 0.85f
@@ -1381,6 +1698,7 @@ class GameSimulation(
         }
         for (f in MallWorld.fittingRooms) blips.add(RadarBlip(f.x, f.z, "FIT"))
         for (e in MallWorld.exitGates) blips.add(RadarBlip(e.x, e.z, "EXIT"))
+        for (st in stashes) blips.add(RadarBlip(st.spot.x, st.spot.z, if (st.hasItem) "STASH_FULL" else "STASH"))
         blips.add(RadarBlip(MallWorld.JAIL_X, MallWorld.JAIL_Z, "JAIL"))
         blips.add(RadarBlip(MallWorld.FOUNTAIN_X, MallWorld.FOUNTAIN_Z, "FOUNTAIN"))
         for (b in bots) blips.add(RadarBlip(b.x, b.z, if (b.isCop) "COP" else "BOT_THIEF"))
@@ -1393,6 +1711,8 @@ class GameSimulation(
             npcs.any { it.panicTimer <= 0f && hypot(it.x - playerX, it.z - playerZ) < 4.5f }
         val bucks = (if (playerWon) 360 else 160) + (swapsByPlayer * 110) + (jailbreaksByPlayer * 80) + (arrestsByPlayer * 120)
         val rpDelta = (if (playerWon) 50 else 12) + (swapsByPlayer * 15) + (arrestsByPlayer * 20)
+        val carriedBotName = bots.firstOrNull { it.id == playerCarryingBotId }?.name.orEmpty()
+        val carrierBotName = bots.firstOrNull { it.id == carriedByBotId }?.name.orEmpty()
 
         return MatchHudState(
             running = !matchFinished,
@@ -1415,6 +1735,12 @@ class GameSimulation(
             carryingItem = carryingItem,
             carryingItemLabel = carryingItemLabel,
             carryingFake = carryingFake != null,
+            isConcealingPackage = isConcealingPackage,
+            playerCarryingName = carriedBotName,
+            isBeingCarried = playerState == ActorState.CARRIED,
+            carriedByName = carrierBotName,
+            isThrownToJail = playerState == ActorState.THROWN,
+            activeStashCount = stashes.count { it.hasItem },
             activeEvent = activeEvent,
             panicActive = panicTimer > 0f,
             sirenFlash = sirenFlash,
@@ -1429,8 +1755,9 @@ class GameSimulation(
             playerX = playerX,
             playerZ = playerZ,
             playerYaw = playerYaw,
-            noiseRadius = if (isSprinting) 11f else if (isBlending) 1.5f else 4.5f,
+            noiseRadius = if (isSprinting) 11f else if (isBlending || isConcealingPackage) 1.5f else 4.5f,
             radarBlips = blips,
+            worldMarkers = worldMarkers,
             inspectingVault = inspectingVault,
             showForgeryStudioFor = pendingForgeryFor?.second,
             forgeryTargetVaultId = pendingForgeryFor?.first.orEmpty(),
