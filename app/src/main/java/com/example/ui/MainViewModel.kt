@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.content.SharedPreferences
 import android.graphics.Color as AndroidColor
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -56,12 +57,17 @@ data class MatchRecapData(
     val arrestsDone: Int,
     val bucksEarned: Int,
     val rpDelta: Int,
-    val fakesMade: List<ForgeryResult>
+    val fakesMade: List<ForgeryResult>,
+    val score: Int = 0,
+    val maxCombo: Int = 0,
+    val matchGrade: String = "B",
+    val isNewBestScore: Boolean = false
 )
 
 class MainViewModel(
     private val repository: BootlegRepository? = null,
-    val isDemoMode: Boolean = false
+    val isDemoMode: Boolean = false,
+    private val prefs: SharedPreferences? = null
 ) : ViewModel() {
 
     private val _profile = MutableStateFlow(UserProfile())
@@ -97,6 +103,12 @@ class MainViewModel(
     private val _lastRecap = MutableStateFlow<MatchRecapData?>(null)
     val lastRecap: StateFlow<MatchRecapData?> = _lastRecap.asStateFlow()
 
+    private val _bestScore = MutableStateFlow(prefs?.getInt("best_score", 0) ?: 0)
+    val bestScore: StateFlow<Int> = _bestScore.asStateFlow()
+
+    private val _matchSessionId = MutableStateFlow(0)
+    val matchSessionId: StateFlow<Int> = _matchSessionId.asStateFlow()
+
     private var roomJob: Job? = null
     private var roomPlayersJob: Job? = null
 
@@ -109,26 +121,34 @@ class MainViewModel(
     }
 
     private fun seedLocalDemoState() {
+        val savedUnlocked = prefs?.getStringSet("demo_unlocked", null)?.toList()
+            ?: (CosmeticCatalog.starterUnlocked + "hat_bucket")
+        val savedClaimed = prefs?.getStringSet("demo_claimed", null)?.toList() ?: emptyList()
+        val rp = prefs?.getLong("demo_rp", 640L) ?: 640L
         _profile.value = UserProfile(
             id = "demo_local_user",
             userId = "demo_local_user",
             displayName = "DemoHustler",
-            bucks = 1850L,
+            bucks = prefs?.getLong("demo_bucks", 1850L) ?: 1850L,
             gems = 50L,
-            rp = 640L,
-            rankTier = "GOLD",
-            wins = 3L,
-            matchesPlayed = 5L,
-            cleanSwaps = 7L,
-            jailbreaks = 2L,
-            correctArrests = 4L,
-            equippedHat = "hat_bucket",
-            unlockedItems = CosmeticCatalog.starterUnlocked + "hat_bucket",
+            rp = rp,
+            rankTier = RankTier.fromRp(rp.toInt()).name,
+            wins = prefs?.getLong("demo_wins", 3L) ?: 3L,
+            matchesPlayed = prefs?.getLong("demo_matches", 5L) ?: 5L,
+            cleanSwaps = prefs?.getLong("demo_swaps", 7L) ?: 7L,
+            jailbreaks = prefs?.getLong("demo_jailbreaks", 2L) ?: 2L,
+            correctArrests = prefs?.getLong("demo_arrests", 4L) ?: 4L,
+            equippedHat = prefs?.getString("demo_hat", "hat_bucket") ?: "hat_bucket",
+            equippedOutfit = prefs?.getString("demo_outfit", "outfit_street") ?: "outfit_street",
+            equippedSegway = prefs?.getString("demo_segway", "segway_classic") ?: "segway_classic",
+            equippedBrush = prefs?.getString("demo_brush", "brush_sharpie") ?: "brush_sharpie",
+            equippedArrestFx = prefs?.getString("demo_arrest_fx", "fx_cuffs") ?: "fx_cuffs",
+            unlockedItems = savedUnlocked,
             missionDay = "DEMO",
-            missionSwaps = 2L,
-            missionEscapes = 1L,
-            missionArrests = 0L,
-            claimedMissions = emptyList()
+            missionSwaps = prefs?.getLong("demo_m_swaps", 2L) ?: 2L,
+            missionEscapes = prefs?.getLong("demo_m_escapes", 1L) ?: 1L,
+            missionArrests = prefs?.getLong("demo_m_arrests", 0L) ?: 0L,
+            claimedMissions = savedClaimed
         )
         _leaderboard.value = listOf(
             LeaderboardEntry("lb1", "lb1", "VoltGhost", "MYTHIC", 2740L, 42L, 98L, "hat_siren"),
@@ -166,7 +186,30 @@ class MainViewModel(
             GalleryEntry("demo_g2", "bot2", "SwooshBandit", "HANDBAG", "Sussy Tote", bagFake.grade, bagFake.matchScore.toLong(), bagFake.base64Jpeg, 19L, 8L, 11L, emptyList()),
             GalleryEntry("demo_g3", "bot3", "LaceKing", "WATCH", "Faulex Tick", watchFake.grade, watchFake.matchScore.toLong(), watchFake.base64Jpeg, 27L, 15L, 2L, emptyList())
         )
-        _toastMessage.value = "Demo Mode ready — test everything with no sign-in!"
+        _toastMessage.value = "Demo Mode ready — progress saves automatically!"
+    }
+
+    private fun persistDemoProfile(p: UserProfile) {
+        val sp = prefs ?: return
+        sp.edit()
+            .putLong("demo_bucks", p.bucks)
+            .putLong("demo_rp", p.rp)
+            .putLong("demo_wins", p.wins)
+            .putLong("demo_matches", p.matchesPlayed)
+            .putLong("demo_swaps", p.cleanSwaps)
+            .putLong("demo_jailbreaks", p.jailbreaks)
+            .putLong("demo_arrests", p.correctArrests)
+            .putString("demo_hat", p.equippedHat)
+            .putString("demo_outfit", p.equippedOutfit)
+            .putString("demo_segway", p.equippedSegway)
+            .putString("demo_brush", p.equippedBrush)
+            .putString("demo_arrest_fx", p.equippedArrestFx)
+            .putStringSet("demo_unlocked", p.unlockedItems.toSet())
+            .putLong("demo_m_swaps", p.missionSwaps)
+            .putLong("demo_m_escapes", p.missionEscapes)
+            .putLong("demo_m_arrests", p.missionArrests)
+            .putStringSet("demo_claimed", p.claimedMissions.toSet())
+            .apply()
     }
 
     private fun bootstrapCloud(repo: BootlegRepository) {
@@ -208,6 +251,12 @@ class MainViewModel(
             if (Math.random() < 0.72) MatchRole.BOOTLEGGER else MatchRole.MALL_COP
         } else _preferredRole.value
         _activeMatchRole.value = resolved
+        _matchSessionId.value += 1
+        _screen.value = AppScreen.MATCH
+    }
+
+    fun restartMatch() {
+        _matchSessionId.value += 1
         _screen.value = AppScreen.MATCH
     }
 
@@ -306,7 +355,14 @@ class MainViewModel(
     fun exitMatchToHub() { _screen.value = AppScreen.HUB }
 
     fun onMatchFinished(recap: MatchRecapData) {
-        _lastRecap.value = recap
+        val prevBest = _bestScore.value
+        val isNewBest = recap.score > prevBest && recap.score > 0
+        if (isNewBest) {
+            _bestScore.value = recap.score
+            prefs?.edit()?.putInt("best_score", recap.score)?.apply()
+        }
+        val enriched = recap.copy(isNewBestScore = isNewBest)
+        _lastRecap.value = enriched
         _screen.value = AppScreen.RECAP
         if (isDemoMode || repository == null) {
             val cur = _profile.value
@@ -325,6 +381,7 @@ class MainViewModel(
                 missionArrests = cur.missionArrests + recap.arrestsDone
             )
             _profile.value = updated
+            persistDemoProfile(updated)
             return
         }
         viewModelScope.launch {
@@ -412,13 +469,15 @@ class MainViewModel(
             }
             val unlocked = if (owned) cur.unlockedItems else (cur.unlockedItems + item.id).distinct()
             val bucks = if (owned) cur.bucks else cur.bucks - item.priceBucks
-            _profile.value = when (item.category) {
+            val updated = when (item.category) {
                 CosmeticCategory.HAT -> cur.copy(bucks = bucks, unlockedItems = unlocked, equippedHat = item.id)
                 CosmeticCategory.OUTFIT -> cur.copy(bucks = bucks, unlockedItems = unlocked, equippedOutfit = item.id)
                 CosmeticCategory.SEGWAY -> cur.copy(bucks = bucks, unlockedItems = unlocked, equippedSegway = item.id)
                 CosmeticCategory.BRUSH -> cur.copy(bucks = bucks, unlockedItems = unlocked, equippedBrush = item.id)
                 CosmeticCategory.ARREST_FX -> cur.copy(bucks = bucks, unlockedItems = unlocked, equippedArrestFx = item.id)
             }
+            _profile.value = updated
+            persistDemoProfile(updated)
             _toastMessage.value = "${if (owned) "Equipped" else "Unlocked"} ${item.name}!"
             return
         }
@@ -437,12 +496,14 @@ class MainViewModel(
             if (mission.claimed || mission.progress < mission.target) return
             val cur = _profile.value
             val newRp = cur.rp + mission.rewardRp
-            _profile.value = cur.copy(
+            val updated = cur.copy(
                 bucks = cur.bucks + mission.rewardBucks,
                 rp = newRp,
                 rankTier = RankTier.fromRp(newRp.toInt()).name,
                 claimedMissions = (cur.claimedMissions + mission.id).distinct()
             )
+            _profile.value = updated
+            persistDemoProfile(updated)
             _toastMessage.value = "Claimed +${mission.rewardBucks} Bucks & +${mission.rewardRp} RP!"
             return
         }

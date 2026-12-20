@@ -85,10 +85,25 @@ fun MatchRecapScreen(
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatusChip(
-                        text = if (recap.won) "HEIST CLEARED" else "SECURITY WINS",
-                        tint = if (recap.won) AccentMint else AccentRed
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatusChip(
+                            text = if (recap.won) "HEIST CLEARED" else "SECURITY WINS",
+                            tint = if (recap.won) AccentMint else AccentRed
+                        )
+                        StatusChip(
+                            text = "RANK ${recap.matchGrade}",
+                            tint = AccentAmber
+                        )
+                        if (recap.isNewBestScore) {
+                            StatusChip(
+                                text = "NEW BEST!",
+                                tint = AccentMint
+                            )
+                        }
+                    }
                     Text(
                         text = if (recap.won) "Clean Getaway" else "Busted",
                         style = MaterialTheme.typography.displayLarge,
@@ -104,8 +119,9 @@ fun MatchRecapScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        CompactStatTile("SCORE", "${recap.score}", AccentMint, Modifier.weight(1f))
                         CompactStatTile("BUCKS", "+${recap.bucksEarned}", AccentAmber, Modifier.weight(1f))
-                        CompactStatTile("SEASON RP", "+${recap.rpDelta}", AccentMint, Modifier.weight(1f))
+                        CompactStatTile("RP", "+${recap.rpDelta}", AccentBlue, Modifier.weight(1f))
                     }
 
                     Row(
@@ -113,7 +129,7 @@ fun MatchRecapScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         CompactStatTile("SWAPS", "${recap.swapsDone}", TextPrimary, Modifier.weight(1f))
-                        CompactStatTile("ESCAPES", "${recap.jailbreaksDone}", AccentBlue, Modifier.weight(1f))
+                        CompactStatTile("MAX COMBO", "${recap.maxCombo}x", AccentAmber, Modifier.weight(1f))
                         CompactStatTile("ARRESTS", "${recap.arrestsDone}", AccentRed, Modifier.weight(1f))
                     }
                 }

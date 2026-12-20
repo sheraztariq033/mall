@@ -22,11 +22,11 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DirectionsBike
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Checkroom
-import androidx.compose.material.icons.filled.DirectionsBike
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material3.Icon
@@ -133,7 +133,7 @@ fun ArmoryScreen(
                 val icon = when (item.category) {
                     CosmeticCategory.HAT -> Icons.Filled.Style
                     CosmeticCategory.OUTFIT -> Icons.Filled.Checkroom
-                    CosmeticCategory.SEGWAY -> Icons.Filled.DirectionsBike
+                    CosmeticCategory.SEGWAY -> Icons.AutoMirrored.Filled.DirectionsBike
                     CosmeticCategory.BRUSH -> Icons.Filled.Brush
                     CosmeticCategory.ARREST_FX -> Icons.Filled.FlashOn
                 }

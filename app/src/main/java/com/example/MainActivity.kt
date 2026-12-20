@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -112,10 +113,11 @@ fun BootlegAppContent() {
         )
     } else if (isDemoMode && user == null) {
         key("demo_session") {
+            val prefs = remember { context.getSharedPreferences("bootleg_demo_prefs", Context.MODE_PRIVATE) }
             val vm: MainViewModel = viewModel(
                 key = "demo_session",
                 factory = viewModelFactory {
-                    initializer { MainViewModel(repository = null, isDemoMode = true) }
+                    initializer { MainViewModel(repository = null, isDemoMode = true, prefs = prefs) }
                 }
             )
             AuthenticatedBootlegApp(
@@ -128,11 +130,12 @@ fun BootlegAppContent() {
     } else {
         val uid = user!!.uid
         key(uid) {
+            val prefs = remember(uid) { context.getSharedPreferences("bootleg_prefs_$uid", Context.MODE_PRIVATE) }
             val vm: MainViewModel = viewModel(
                 key = uid,
                 factory = viewModelFactory {
                     initializer {
-                        MainViewModel(BootlegRepository(context.applicationContext), isDemoMode = false)
+                        MainViewModel(BootlegRepository(context.applicationContext), isDemoMode = false, prefs = prefs)
                     }
                 }
             )
@@ -168,6 +171,8 @@ private fun AuthenticatedBootlegApp(
     val roomPlayers by viewModel.roomPlayers.collectAsState()
     val recap by viewModel.lastRecap.collectAsState()
     val toast by viewModel.toastMessage.collectAsState()
+    val bestScore by viewModel.bestScore.collectAsState()
+    val matchSessionId by viewModel.matchSessionId.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -181,12 +186,15 @@ private fun AuthenticatedBootlegApp(
 
     when (screen) {
         AppScreen.MATCH -> {
-            MatchScreen(
-                role = activeRole,
-                profile = profile,
-                onMatchComplete = { viewModel.onMatchFinished(it) },
-                onExitMatch = { viewModel.exitMatchToHub() }
-            )
+            key(matchSessionId) {
+                MatchScreen(
+                    role = activeRole,
+                    profile = profile,
+                    onMatchComplete = { viewModel.onMatchFinished(it) },
+                    onRestartMatch = { viewModel.restartMatch() },
+                    onExitMatch = { viewModel.exitMatchToHub() }
+                )
+            }
         }
         AppScreen.ROOM_LOBBY -> {
             SquadRoomLobbyScreen(
@@ -247,6 +255,7 @@ private fun AuthenticatedBootlegApp(
                                 HubTab.PLAY -> PlayLobbyScreen(
                                     profile = profile,
                                     preferredRole = preferredRole,
+                                    bestScore = bestScore,
                                     onSelectRole = { viewModel.selectRole(it) },
                                     onStartQuickMatch = { viewModel.startQuickBotMatch() },
                                     onCreateRoom = { viewModel.createOnlineRoom() },

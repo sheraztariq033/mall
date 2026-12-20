@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -118,6 +119,7 @@ fun ForgeryStudioOverlay(
 
     val strokes = remember { mutableStateListOf<ForgeryStroke>() }
     val stickers = remember { mutableStateListOf<ForgerySticker>() }
+    val undoHistory = remember { mutableStateListOf<Boolean>() } // true = stroke, false = sticker
     var currentPoints by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
     var submitted by remember { mutableStateOf(false) }
 
@@ -126,7 +128,15 @@ fun ForgeryStudioOverlay(
         1 -> 0.044f
         else -> 0.068f
     }
-    val approxCoverage = (strokes.sumOf { it.points.size } * 2 + stickers.size * 12).coerceAtMost(100)
+    val totalPoints = strokes.sumOf { it.points.size }
+    val approxCoverage = (totalPoints * 2 + stickers.size * 12).coerceAtMost(100)
+    val estGrade = when {
+        totalPoints < 6 && stickers.isEmpty() -> "Blank"
+        approxCoverage < 28 -> "Cursed"
+        approxCoverage < 55 -> "Bootleg"
+        approxCoverage < 82 -> "Almost Legal"
+        else -> "Sus Real"
+    }
 
     fun finishAndSubmit() {
         if (submitted) return
@@ -178,6 +188,7 @@ fun ForgeryStudioOverlay(
                                     val nx = (offset.x / size.width).coerceIn(0.06f, 0.94f)
                                     val ny = (offset.y / size.height).coerceIn(0.08f, 0.92f)
                                     stickers.add(ForgerySticker(pendingSticker!!, nx, ny))
+                                    undoHistory.add(false)
                                     pendingSticker = null
                                     onBrushTick()
                                 }
@@ -203,6 +214,7 @@ fun ForgeryStudioOverlay(
                                                     style = activeStyle
                                                 )
                                             )
+                                            undoHistory.add(true)
                                         }
                                         currentPoints = emptyList()
                                     }
@@ -224,15 +236,51 @@ fun ForgeryStudioOverlay(
                                     lineTo(nx * size.width, ny * size.height)
                                 }
                             }
+                            val strokeW = st.widthRatio * size.height
+                            if (st.style == BrushStyle.NEON) {
+                                drawPath(
+                                    path = p,
+                                    color = Color(st.colorArgb).copy(alpha = 0.28f),
+                                    style = Stroke(width = strokeW * 2.1f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                )
+                            }
                             drawPath(
                                 path = p,
                                 color = Color(st.colorArgb),
                                 style = Stroke(
-                                    width = st.widthRatio * size.height,
+                                    width = strokeW,
                                     cap = StrokeCap.Round,
                                     join = StrokeJoin.Round
                                 )
                             )
+                            if (st.style == BrushStyle.GLITTER) {
+                                st.points.forEachIndexed { idx, (nx, ny) ->
+                                    if (idx % 3 == 0) {
+                                        val jx = ((idx * 17) % 11 - 5) * 1.6f
+                                        val jy = ((idx * 23) % 11 - 5) * 1.6f
+                                        drawCircle(
+                                            color = Color.White,
+                                            radius = (strokeW * 0.22f).coerceAtLeast(2.2f),
+                                            center = Offset(nx * size.width + jx, ny * size.height + jy)
+                                        )
+                                    }
+                                }
+                            } else if (st.style == BrushStyle.DRIP) {
+                                st.points.forEachIndexed { idx, (nx, ny) ->
+                                    if (idx % 7 == 0) {
+                                        val dripLen = ((idx * 13) % 20 + 10).toFloat()
+                                        val px = nx * size.width
+                                        val py = ny * size.height
+                                        drawLine(
+                                            color = Color(st.colorArgb),
+                                            start = Offset(px, py),
+                                            end = Offset(px, py + dripLen),
+                                            strokeWidth = (strokeW * 0.45f).coerceAtLeast(2.5f),
+                                            cap = StrokeCap.Round
+                                        )
+                                    }
+                                }
+                            }
                         }
                         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             textSize = size.height * 0.18f
@@ -272,7 +320,7 @@ fun ForgeryStudioOverlay(
                         ) {
                             Column {
                                 Text("Fitting Room", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                Text("$approxCoverage% coverage", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                Text("$approxCoverage% · Est: $estGrade", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                             }
                             StatusChip(
                                 text = "${secondsLeft}s",
@@ -382,8 +430,16 @@ fun ForgeryStudioOverlay(
                             SecondaryGlassButton(
                                 text = "Undo",
                                 icon = Icons.AutoMirrored.Filled.Undo,
+                                enabled = undoHistory.isNotEmpty(),
                                 onClick = {
-                                    if (strokes.isNotEmpty()) strokes.removeAt(strokes.lastIndex)
+                                    if (undoHistory.isNotEmpty()) {
+                                        val wasStroke = undoHistory.removeAt(undoHistory.lastIndex)
+                                        if (wasStroke && strokes.isNotEmpty()) {
+                                            strokes.removeAt(strokes.lastIndex)
+                                        } else if (!wasStroke && stickers.isNotEmpty()) {
+                                            stickers.removeAt(stickers.lastIndex)
+                                        }
+                                    }
                                     onBrushTick()
                                 }
                             )
@@ -394,6 +450,7 @@ fun ForgeryStudioOverlay(
                                 onClick = {
                                     strokes.clear()
                                     stickers.clear()
+                                    undoHistory.clear()
                                     onBrushTick()
                                 }
                             )

@@ -61,6 +61,7 @@ fun JailbreakOverlay(
     var zoneStartDeg by remember { mutableFloatStateOf(65f) }
     var zoneSizeDeg by remember { mutableFloatStateOf(62f) }
     var feedback by remember { mutableStateOf("none") }
+    var alarmResetBanner by remember { mutableStateOf(false) }
 
     val scale by animateFloatAsState(
         targetValue = when (feedback) {
@@ -86,11 +87,19 @@ fun JailbreakOverlay(
     }
 
     LaunchedEffect(Unit) {
-        while (timeLeft > 0 && hits < requiredLocks) {
+        while (hits < requiredLocks) {
             delay(1000L)
-            timeLeft -= 1
+            if (timeLeft > 1) {
+                timeLeft -= 1
+            } else if (hits < requiredLocks) {
+                timeLeft = 10
+                alarmResetBanner = true
+                zoneStartDeg = (zoneStartDeg + 95f) % 360f
+                onLockClick(false)
+                delay(900L)
+                alarmResetBanner = false
+            }
         }
-        if (hits < requiredLocks) timeLeft = 10
     }
 
     LaunchedEffect(feedback) {
@@ -182,8 +191,11 @@ fun JailbreakOverlay(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        StatusChip("SECURITY LOCK", tint = AccentRed)
-                        StatusChip("${timeLeft}s", tint = AccentAmber)
+                        StatusChip(
+                            if (alarmResetBanner) "ALARM RESET!" else "SECURITY LOCK",
+                            tint = AccentRed
+                        )
+                        StatusChip("${timeLeft}s", tint = if (timeLeft <= 4) AccentRed else AccentAmber)
                     }
                     Text("Crack the Vent Latch", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
                     Text(
@@ -192,11 +204,13 @@ fun JailbreakOverlay(
                         color = TextSecondary
                     )
                     PrimaryPillButton(
-                        text = "Crack Latch",
+                        text = if (hits >= requiredLocks) "VENT OPEN!" else "Crack Latch",
+                        enabled = hits < requiredLocks,
                         minHeight = 52.dp,
                         tag = "jailbreak_crack_button",
                         modifier = Modifier.fillMaxWidth(),
                         onClick = {
+                            if (hits >= requiredLocks) return@PrimaryPillButton
                             val mid = (zoneStartDeg + zoneSizeDeg / 2f) % 360f
                             val rawDiff = abs(needleAngleDeg - mid)
                             val diff = if (rawDiff > 180f) 360f - rawDiff else rawDiff

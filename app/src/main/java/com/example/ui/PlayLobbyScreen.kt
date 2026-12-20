@@ -79,6 +79,7 @@ import java.util.Locale
 fun PlayLobbyScreen(
     profile: UserProfile,
     preferredRole: MatchRole,
+    bestScore: Int = 0,
     onSelectRole: (MatchRole) -> Unit,
     onStartQuickMatch: () -> Unit,
     onCreateRoom: () -> Unit,
@@ -134,6 +135,9 @@ fun PlayLobbyScreen(
                     StatusChip("3RD PERSON", tint = AccentMint)
                     StatusChip("74+ NPCS", tint = AccentAmber)
                     StatusChip("6v2 HEIST", tint = AccentBlue)
+                    if (bestScore > 0) {
+                        StatusChip("BEST $bestScore", tint = AccentMint)
+                    }
                 }
                 Column(
                     modifier = Modifier

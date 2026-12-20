@@ -66,6 +66,8 @@ class MallGlRenderer(
 
     private var lastFrameNs = 0L
     private var animTime = 0f
+    private var surfaceAspect = 16f / 9f
+    private var lastAppliedFov = 56f
 
     // 3rd-person camera world coordinates (used to billboard swapped fakes toward camera)
     private var camWorldX = 0f
@@ -106,19 +108,27 @@ class MallGlRenderer(
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         GLES20.glViewport(0, 0, width, height)
-        val aspect = width.toFloat() / height.coerceAtLeast(1).toFloat()
-        Matrix.perspectiveM(projMatrix, 0, 56f, aspect, 0.2f, 90f)
+        surfaceAspect = width.toFloat() / height.coerceAtLeast(1).toFloat()
+        lastAppliedFov = simulation.currentFov
+        Matrix.perspectiveM(projMatrix, 0, lastAppliedFov, surfaceAspect, 0.2f, 90f)
     }
 
     override fun onDrawFrame(gl: GL10?) {
         val now = System.nanoTime()
         val dt = ((now - lastFrameNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
         lastFrameNs = now
-        animTime += dt
+        if (!simulation.isPaused) {
+            animTime += dt
+        }
 
         val emitHud = simulation.step(dt)
         if (emitHud) {
             onHudUpdate(simulation.snapshotHud())
+        }
+
+        if (abs(simulation.currentFov - lastAppliedFov) > 0.08f) {
+            lastAppliedFov = simulation.currentFov
+            Matrix.perspectiveM(projMatrix, 0, lastAppliedFov, surfaceAspect, 0.2f, 90f)
         }
 
         // Upload newly finger-drawn bootleg textures into OpenGL
@@ -250,7 +260,42 @@ class MallGlRenderer(
             drawBox(fit.x, 1.65f, fit.z + 1.05f, 2.0f, 2.5f, 0.10f, fit.colorRgb[0], fit.colorRgb[1], fit.colorRgb[2], 0.42f, unlit = true)
         }
 
-        // 6 Luxury Display Pedestals & Floating Loot Items
+        // Potted Atrium Planters near the grand marble columns
+        val planterSpots = arrayOf(-6.2f to -6.2f, 6.2f to -6.2f, -6.2f to 6.2f, 6.2f to 6.2f)
+        for ((px, pz) in planterSpots) {
+            drawBox(px, 0.34f, pz, 1.05f, 0.68f, 1.05f, 0.17f, 0.20f, 0.27f, 1f, unlit = false)
+            drawBox(px, 0.70f, pz, 1.12f, 0.07f, 1.12f, 0.96f, 0.78f, 0.24f, 1f, unlit = true)
+            drawBox(px, 1.25f, pz, 0.18f, 1.1f, 0.18f, 0.44f, 0.30f, 0.18f, 1f, unlit = false)
+            drawBoxRotated(px, 1.92f, pz, 20f, 1.20f, 0.44f, 1.20f, 0.14f, 0.58f, 0.38f, 1f, unlit = false)
+            drawBoxRotated(px, 2.25f, pz, 65f, 0.85f, 0.36f, 0.85f, 0.18f, 0.72f, 0.46f, 1f, unlit = false)
+        }
+
+        // 3D Objective Guidance Beacon (subtle pulsing pillar & ground ring)
+        val objX = simulation.objectiveX
+        val objZ = simulation.objectiveZ
+        if (objX != null && objZ != null && !simulation.matchFinished) {
+            val beaconPulse = 0.65f + 0.35f * sin(animTime * 4.2f)
+            val (br, bg, bb) = when (simulation.objectiveKind) {
+                "FIT" -> Triple(0.30f, 0.64f, 1.0f)
+                "EXIT", "SWAP" -> Triple(0.17f, 0.90f, 0.65f)
+                "INSPECT" -> Triple(1.0f, 0.33f, 0.41f)
+                else -> Triple(1.0f, 0.78f, 0.24f)
+            }
+            drawBoxRotated(objX, 0.04f, objZ, animTime * 35f, 1.9f * beaconPulse, 0.03f, 1.9f * beaconPulse, br, bg, bb, 0.36f, unlit = true)
+            drawBox(objX, 3.6f, objZ, 0.22f, 6.8f, 0.22f, br, bg, bb, 0.14f * beaconPulse, unlit = true)
+        }
+
+        // Floating Rotating Mall Power-Up Pickups
+        for (pu in simulation.pickups) {
+            if (!pu.active) continue
+            val bobY = 0.95f + sin(animTime * 3.4f + pu.x) * 0.16f
+            val c = pu.type.rgb
+            drawBoxRotated(pu.x, 0.03f, pu.z, animTime * 45f, 1.15f, 0.025f, 1.15f, c[0], c[1], c[2], 0.32f, unlit = true)
+            drawBoxRotated(pu.x, bobY, pu.z, animTime * 88f, 0.44f, 0.44f, 0.44f, c[0], c[1], c[2], 0.95f, unlit = true)
+            drawBoxRotated(pu.x, bobY, pu.z, -animTime * 64f, 0.64f, 0.12f, 0.64f, 0.96f, 0.98f, 1.0f, 0.72f, unlit = true)
+        }
+
+        // 6 Luxury Display Pedestals & Distinct Floating 3D Loot Models
         for (v in simulation.vaults) {
             val p = v.spot
             drawBox(p.x, 0.62f, p.z, 1.54f, 1.24f, 1.54f, 0.14f, 0.17f, 0.23f, 1f, unlit = false)
@@ -262,8 +307,27 @@ class MallGlRenderer(
 
             if (v.state == VaultState.REAL) {
                 val floatY = 1.92f + sin(animTime * 2.5f + p.x) * 0.11f
-                drawBoxRotated(p.x, floatY, p.z, animTime * 52f, 0.66f, 0.40f, 0.40f, p.accentRgb[0], p.accentRgb[1], p.accentRgb[2], 1f, unlit = false)
-                drawBoxRotated(p.x, floatY - 0.18f, p.z, animTime * 52f, 0.72f, 0.10f, 0.44f, 0.96f, 0.97f, 0.99f, 1f, unlit = false)
+                val spin = animTime * 52f
+                when (p.itemType) {
+                    com.example.data.MallItemType.SNEAKER -> {
+                        // Sculpted sneaker silhouette: white sole + accent upper + high-top collar
+                        drawBoxRotated(p.x, floatY - 0.16f, p.z, spin, 0.76f, 0.11f, 0.36f, 0.96f, 0.97f, 0.99f, 1f, unlit = false)
+                        drawBoxRotated(p.x, floatY, p.z, spin, 0.68f, 0.24f, 0.32f, p.accentRgb[0], p.accentRgb[1], p.accentRgb[2], 1f, unlit = false)
+                        drawBoxRotated(p.x, floatY + 0.18f, p.z, spin, 0.34f, 0.22f, 0.30f, p.accentRgb[0] * 0.85f, p.accentRgb[1] * 0.85f, p.accentRgb[2] * 0.85f, 1f, unlit = false)
+                    }
+                    com.example.data.MallItemType.HANDBAG -> {
+                        // Luxury tote body + gold clasp + top handle arch
+                        drawBoxRotated(p.x, floatY - 0.05f, p.z, spin, 0.62f, 0.48f, 0.28f, p.accentRgb[0], p.accentRgb[1], p.accentRgb[2], 1f, unlit = false)
+                        drawBoxRotated(p.x, floatY + 0.26f, p.z, spin, 0.38f, 0.07f, 0.08f, 0.96f, 0.78f, 0.24f, 1f, unlit = true)
+                        drawBoxRotated(p.x, floatY - 0.02f, p.z, spin, 0.14f, 0.14f, 0.32f, 0.98f, 0.82f, 0.26f, 1f, unlit = true)
+                    }
+                    com.example.data.MallItemType.WATCH -> {
+                        // Luxury watch strap + metallic bezel + glowing dial face
+                        drawBoxRotated(p.x, floatY, p.z, spin, 0.24f, 0.78f, 0.16f, 0.16f, 0.19f, 0.26f, 1f, unlit = false)
+                        drawBoxRotated(p.x, floatY, p.z, spin, 0.46f, 0.46f, 0.22f, 0.96f, 0.78f, 0.24f, 1f, unlit = false)
+                        drawBoxRotated(p.x, floatY, p.z, spin, 0.34f, 0.34f, 0.25f, p.accentRgb[0], p.accentRgb[1], p.accentRgb[2], 1f, unlit = true)
+                    }
+                }
             }
         }
 
@@ -373,6 +437,14 @@ class MallGlRenderer(
             drawBox(p.x, 1.98f, p.z, 1.48f, 1.38f, 1.48f, 0.72f, 0.92f, 1.0f, 0.16f, unlit = true)
         }
 
+        // Pooled 3D Particles (jump dust, gold loot bursts, confetti/flash arrest FX, power-ups)
+        for (pt in simulation.particles) {
+            if (!pt.active) continue
+            val alpha = (pt.life / pt.maxLife).coerceIn(0f, 1f)
+            val s = pt.size * (0.45f + 0.55f * alpha)
+            drawBoxRotated(pt.x, pt.y, pt.z, animTime * 160f + pt.x * 40f, s, s, s, pt.r, pt.g, pt.b, alpha * 0.92f, unlit = true)
+        }
+
         // Live finger-drawn bootleg 3D billboard inside swapped glass cases
         GLES20.glUseProgram(texProgram)
         GLES20.glUniform3f(tFogColor, fogR, fogG, fogB)
@@ -450,17 +522,19 @@ class MallGlRenderer(
 
         // Segway PT drawn beneath Mall Cops (in character local frame, forward = -Z)
         if (isCop) {
+            val segAccent = if (isPlayer) simulation.playerSegwayAccentRgb else floatArrayOf(0.30f, 0.64f, 1.0f)
             push()
-            // Tilted platform deck
+            // Tilted platform deck + equipped skin trim
             drawLocalBox(0f, 0.02f, 0f, 0.74f, 0.08f, 0.44f, 0.16f, 0.19f, 0.24f, 1f, false)
-            // Left & right wheels + silver rims
+            drawLocalBox(0f, 0.065f, 0f, 0.76f, 0.025f, 0.46f, segAccent[0], segAccent[1], segAccent[2], 1f, true)
+            // Left & right wheels + colored rims
             val wheelSpin = walkPhase * 90f
             for (side in floatArrayOf(-0.42f, 0.42f)) {
                 push()
                 Matrix.translateM(curMat, 0, side, 0.0f, 0f)
                 Matrix.rotateM(curMat, 0, wheelSpin, 1f, 0f, 0f)
                 drawLocalBox(0f, 0f, 0f, 0.11f, 0.36f, 0.36f, 0.09f, 0.10f, 0.13f, 1f, false)
-                drawLocalBox(0f, 0f, 0f, 0.125f, 0.18f, 0.18f, 0.68f, 0.74f, 0.82f, 1f, false)
+                drawLocalBox(0f, 0f, 0f, 0.125f, 0.18f, 0.18f, segAccent[0], segAccent[1], segAccent[2], 1f, true)
                 pop()
             }
             // Steering column leaning slightly back toward cop
@@ -470,13 +544,14 @@ class MallGlRenderer(
             drawLocalBox(0f, 0.50f, 0f, 0.08f, 1.0f, 0.08f, 0.20f, 0.23f, 0.30f, 1f, false)
             // T-handlebar & grips
             drawLocalBox(0f, 1.0f, 0f, 0.64f, 0.06f, 0.06f, 0.14f, 0.16f, 0.21f, 1f, false)
-            drawLocalBox(-0.30f, 1.0f, 0f, 0.12f, 0.075f, 0.075f, 0.30f, 0.64f, 1.0f, 1f, true)
-            drawLocalBox(0.30f, 1.0f, 0f, 0.12f, 0.075f, 0.075f, 0.30f, 0.64f, 1.0f, 1f, true)
+            drawLocalBox(-0.30f, 1.0f, 0f, 0.12f, 0.075f, 0.075f, segAccent[0], segAccent[1], segAccent[2], 1f, true)
+            drawLocalBox(0.30f, 1.0f, 0f, 0.12f, 0.075f, 0.075f, segAccent[0], segAccent[1], segAccent[2], 1f, true)
             // Headlight bar
             drawLocalBox(0f, 0.90f, -0.07f, 0.24f, 0.08f, 0.06f, 0.92f, 0.97f, 1.0f, 1f, true)
             pop()
             // Volumetric flashlight cone projecting forward (-Z)
-            drawLocalBox(0f, 0.50f, -2.0f, 1.35f, 0.06f, 3.2f, 0.42f, 0.80f, 1.0f, 0.16f, true)
+            val beamAlpha = if (isPlayer && simulation.sirenBoostTimer > 0f) 0.28f else 0.16f
+            drawLocalBox(0f, 0.50f, -2.0f, 1.35f, 0.06f, 3.2f, segAccent[0], segAccent[1], segAccent[2], beamAlpha, true)
             pop()
         }
 
@@ -789,15 +864,18 @@ class MallGlRenderer(
     private fun createMarbleFloorTexture(): Int {
         val bmp = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        val light = Paint().apply { color = Color.parseColor("#DDE2EC") }
-        val mid = Paint().apply { color = Color.parseColor("#C7CFDE") }
+        val light = Paint().apply { color = Color.parseColor("#E3E7F0") }
+        val mid = Paint().apply { color = Color.parseColor("#CBD3E2") }
         val grout = Paint().apply { color = Color.parseColor("#9DA8BD"); strokeWidth = 3f }
+        val goldInlay = Paint().apply { color = Color.parseColor("#D8B86A"); strokeWidth = 2.5f; style = Paint.Style.STROKE }
         c.drawRect(0f, 0f, 128f, 128f, light)
         c.drawRect(128f, 128f, 256f, 256f, light)
         c.drawRect(128f, 0f, 256f, 128f, mid)
         c.drawRect(0f, 128f, 128f, 256f, mid)
         c.drawLine(0f, 128f, 256f, 128f, grout)
         c.drawLine(128f, 0f, 128f, 256f, grout)
+        c.drawRect(10f, 10f, 118f, 118f, goldInlay)
+        c.drawRect(138f, 138f, 246f, 246f, goldInlay)
         val tex = uploadBitmapTexture(bmp, repeat = true)
         bmp.recycle()
         return tex

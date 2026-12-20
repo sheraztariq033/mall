@@ -3,6 +3,8 @@ package com.example.ui
 import android.opengl.GLSurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,17 +31,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.MusicOff
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Vibration
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,7 +61,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -94,13 +102,17 @@ import com.example.ui.theme.GlassSurfaceHigh
 import com.example.ui.theme.OnAccentDark
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 
 @Composable
 fun MatchScreen(
     role: MatchRole,
     profile: UserProfile,
     onMatchComplete: (MatchRecapData) -> Unit,
+    onRestartMatch: () -> Unit = {},
     onExitMatch: () -> Unit
 ) {
     val context = LocalContext.current
@@ -112,6 +124,8 @@ fun MatchScreen(
             playerRole = role,
             playerHat = profile.equippedHat,
             playerOutfit = profile.equippedOutfit,
+            playerSegway = profile.equippedSegway,
+            playerArrestFx = profile.equippedArrestFx,
             audio = audio
         )
     }
@@ -121,10 +135,34 @@ fun MatchScreen(
     var showGameMenu by remember { mutableStateOf(false) }
     var showHowToPlay by remember { mutableStateOf(false) }
     var sfxOn by remember { mutableStateOf(audio.soundEnabled) }
+    var musicOn by remember { mutableStateOf(audio.musicEnabled) }
     var hapticsOn by remember { mutableStateOf(audio.hapticsEnabled) }
     var radarVisible by remember { mutableStateOf(true) }
     var joyKnob by remember { mutableStateOf(Offset.Zero) }
     var completedSent by remember { mutableStateOf(false) }
+    var countdownStep by remember { mutableIntStateOf(3) }
+
+    // Fast 3-2-1-GO intro countdown (skippable by tapping)
+    LaunchedEffect(Unit) {
+        for (n in 3 downTo 1) {
+            if (countdownStep <= 0) break
+            countdownStep = n
+            audio.playCountdownTick(go = false)
+            delay(520L)
+        }
+        if (countdownStep > 0) {
+            countdownStep = 0
+            audio.playCountdownTick(go = true)
+        }
+        audio.startBackgroundMusic()
+    }
+
+    // True simulation pause whenever menu, help, or intro countdown is active
+    val isMatchPaused = showGameMenu || showHowToPlay || countdownStep > 0
+    LaunchedEffect(isMatchPaused) {
+        simulation.isPaused = isMatchPaused
+        audio.setPaused(showGameMenu || showHowToPlay)
+    }
 
     BackHandler {
         when {
@@ -134,11 +172,23 @@ fun MatchScreen(
         }
     }
 
+    DisposableEffect(audio) {
+        onDispose {
+            audio.release()
+        }
+    }
+
     DisposableEffect(lifecycleOwner, glViewRef) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> glViewRef?.onResume()
-                Lifecycle.Event.ON_PAUSE -> glViewRef?.onPause()
+                Lifecycle.Event.ON_RESUME -> {
+                    glViewRef?.onResume()
+                    if (!showGameMenu && !showHowToPlay) audio.setPaused(false)
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    glViewRef?.onPause()
+                    audio.setPaused(true)
+                }
                 else -> Unit
             }
         }
@@ -149,6 +199,7 @@ fun MatchScreen(
     LaunchedEffect(hud.matchFinished) {
         if (hud.matchFinished && !completedSent) {
             completedSent = true
+            audio.setPaused(true)
             onMatchComplete(
                 MatchRecapData(
                     won = hud.playerWon,
@@ -159,7 +210,10 @@ fun MatchScreen(
                     arrestsDone = hud.arrestsByPlayer,
                     bucksEarned = hud.earnedBucks,
                     rpDelta = hud.rpDelta,
-                    fakesMade = hud.fakesMade
+                    fakesMade = hud.fakesMade,
+                    score = hud.score,
+                    maxCombo = hud.maxCombo,
+                    matchGrade = hud.matchGrade
                 )
             )
         }
@@ -192,6 +246,7 @@ fun MatchScreen(
                 .fillMaxSize()
                 .pointerInput(simulation) {
                     detectDragGestures { change, dragAmount ->
+                        if (simulation.isPaused) return@detectDragGestures
                         change.consume()
                         simulation.playerYaw -= dragAmount.x * 0.0056f
                         simulation.playerPitch = (simulation.playerPitch + dragAmount.y * 0.0030f).coerceIn(-0.08f, 0.72f)
@@ -199,14 +254,28 @@ fun MatchScreen(
                 }
         )
 
-        // TOP-LEFT: Minimal Translucent Status Pills + Feed Chip
+        // Suspicion / Siren Danger Vignette Border
+        val dangerAlpha = maxOf(hud.suspicionLevel * 0.48f, hud.sirenFlash * 0.36f).coerceIn(0f, 0.55f)
+        if (dangerAlpha > 0.04f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(Color.Transparent, AccentRed.copy(alpha = dangerAlpha))
+                        )
+                    )
+            )
+        }
+
+        // TOP-LEFT: Minimal Translucent Status Pills + Stamina + Objective Guidance
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .statusBarsPadding()
                 .displayCutoutPadding()
                 .padding(start = 12.dp, top = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -249,6 +318,13 @@ fun MatchScreen(
                         )
                     }
                 }
+                StatusChip(
+                    text = "${hud.score} PTS",
+                    tint = AccentMint
+                )
+                if (hud.comboCount >= 2) {
+                    StatusChip(text = "${hud.comboCount}x", tint = AccentAmber)
+                }
                 if (hud.isBlending) {
                     StatusChip("BLEND", tint = AccentMint)
                 }
@@ -256,6 +332,48 @@ fun MatchScreen(
                     StatusChip(
                         text = if (hud.carryingFake) "FAKE" else hud.carryingItem!!.name.take(4),
                         tint = if (hud.carryingFake) AccentMint else AccentAmber
+                    )
+                }
+                if (hud.activeBuffLabel.isNotEmpty()) {
+                    StatusChip(
+                        text = "${hud.activeBuffLabel} ${hud.activeBuffSec}s",
+                        tint = AccentBlue
+                    )
+                }
+            }
+
+            // Sleek Stamina & Suspicion Meters
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(126.dp)
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(BgObsidian.copy(alpha = 0.72f))
+                        .border(0.75.dp, GlassBorder, RoundedCornerShape(999.dp))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth((hud.stamina / 100f).coerceIn(0f, 1f))
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                when {
+                                    hud.staminaExhausted -> AccentRed
+                                    hud.stamina < 30f -> AccentAmber
+                                    else -> AccentMint
+                                }
+                            )
+                    )
+                }
+                if (hud.suspicionLevel > 0.08f) {
+                    StatusChip(
+                        text = "SPOTTED ${(hud.suspicionLevel * 100).toInt()}%",
+                        tint = AccentRed,
+                        bgColor = BgObsidian.copy(alpha = 0.78f)
                     )
                 }
             }
@@ -276,13 +394,13 @@ fun MatchScreen(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(BgObsidian.copy(alpha = 0.62f))
+                        .background(BgObsidian.copy(alpha = 0.66f))
                         .padding(horizontal = 10.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        hud.statusFeed,
+                        hud.objectiveHint.ifBlank { hud.statusFeed },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextPrimary.copy(alpha = 0.90f),
+                        color = TextPrimary.copy(alpha = 0.92f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -361,7 +479,14 @@ fun MatchScreen(
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val center = Offset(size.width / 2 + joyKnob.x, size.height / 2 + joyKnob.y)
+                val baseCenter = Offset(size.width / 2f, size.height / 2f)
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.12f),
+                    radius = size.width * 0.34f,
+                    center = baseCenter,
+                    style = Stroke(width = 1.dp.toPx())
+                )
+                val center = Offset(baseCenter.x + joyKnob.x, baseCenter.y + joyKnob.y)
                 drawCircle(color = AccentMint.copy(alpha = 0.85f), radius = 22.dp.toPx(), center = center)
                 drawCircle(color = Color.White.copy(alpha = 0.70f), radius = 22.dp.toPx(), center = center, style = Stroke(width = 1.5.dp.toPx()))
             }
@@ -388,11 +513,15 @@ fun MatchScreen(
 
                 CompactHudChip(
                     icon = Icons.AutoMirrored.Filled.DirectionsRun,
-                    label = if (hud.isSprinting) "RUN" else "WALK",
+                    label = if (hud.staminaExhausted) "TIRED" else if (hud.isSprinting) "RUN" else "WALK",
                     active = hud.isSprinting,
-                    activeTint = AccentAmber,
+                    activeTint = if (hud.staminaExhausted) AccentRed else AccentAmber,
                     testTag = "sprint_button"
-                ) { simulation.isSprinting = !simulation.isSprinting }
+                ) {
+                    if (!hud.staminaExhausted) {
+                        simulation.isSprinting = !simulation.isSprinting
+                    }
+                }
             }
 
             Row(
@@ -408,13 +537,14 @@ fun MatchScreen(
                         testTag = "blend_button"
                     ) { simulation.toggleBlend() }
                 } else {
+                    val cd = hud.sirenCooldownSec
                     GlassRoundButton(
-                        label = "SIREN",
-                        bg = AccentBlue,
-                        fg = OnAccentDark,
+                        label = if (cd > 0) "${cd}s" else "SIREN",
+                        bg = if (cd > 0) GlassSurfaceFrosted else AccentBlue,
+                        fg = if (cd > 0) TextSecondary else OnAccentDark,
                         sizeDp = 56,
                         testTag = "cop_siren_button"
-                    ) { simulation.triggerQuickChat("Freeze! Security inspection!") }
+                    ) { simulation.triggerSirenPulse() }
                 }
 
                 GlassIconRoundButton(
@@ -486,7 +616,7 @@ fun MatchScreen(
                 onDismiss = { simulation.dismissInspect() },
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = 12.dp, top = 74.dp)
+                    .padding(start = 12.dp, top = 86.dp)
             )
         }
 
@@ -509,7 +639,51 @@ fun MatchScreen(
             )
         }
 
-        // Glass Pause Menu
+        // Crisp 3-2-1 Match Intro Overlay (tap anywhere to skip)
+        AnimatedVisibility(
+            visible = countdownStep > 0 && !showGameMenu,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(BgObsidian.copy(alpha = 0.55f))
+                    .clickable { countdownStep = 0 },
+                contentAlignment = Alignment.Center
+            ) {
+                GlassPanel(
+                    color = GlassSurfaceFrosted,
+                    borderColor = AccentMint.copy(alpha = 0.55f),
+                    cornerRadius = 24.dp,
+                    contentPadding = PaddingValues(horizontal = 32.dp, vertical = 20.dp)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StatusChip(
+                            text = if (role == MatchRole.MALL_COP) "MALL SECURITY" else "BOOTLEGGER HEIST",
+                            tint = if (role == MatchRole.MALL_COP) AccentBlue else AccentMint
+                        )
+                        Text(
+                            text = "$countdownStep",
+                            fontFamily = DisplayMonoFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 54.sp,
+                            color = AccentAmber
+                        )
+                        Text(
+                            text = hud.objectiveHint,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        // Glass Pause Menu (truly pauses simulation!)
         if (showGameMenu) {
             Box(
                 modifier = Modifier
@@ -519,7 +693,7 @@ fun MatchScreen(
                 contentAlignment = Alignment.Center
             ) {
                 GlassPanel(
-                    modifier = Modifier.widthIn(max = 420.dp),
+                    modifier = Modifier.widthIn(max = 430.dp),
                     color = GlassSurfaceFrosted,
                     cornerRadius = 22.dp,
                     contentPadding = PaddingValues(18.dp)
@@ -529,7 +703,14 @@ fun MatchScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("Match Menu", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Paused", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
+                            StatusChip("${hud.score} PTS · ${hud.matchGrade}", tint = AccentAmber)
+                        }
                         PrimaryPillButton(
                             text = "Resume",
                             icon = Icons.Filled.PlayArrow,
@@ -542,13 +723,27 @@ fun MatchScreen(
                         ) {
                             SecondaryGlassButton(
                                 text = "SFX: ${if (sfxOn) "On" else "Off"}",
-                                icon = if (sfxOn) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
+                                icon = if (sfxOn) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
                                 modifier = Modifier.weight(1f),
                                 onClick = {
                                     sfxOn = !sfxOn
                                     audio.soundEnabled = sfxOn
                                 }
                             )
+                            SecondaryGlassButton(
+                                text = "Music: ${if (musicOn) "On" else "Off"}",
+                                icon = if (musicOn) Icons.Filled.MusicNote else Icons.Filled.MusicOff,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    musicOn = !musicOn
+                                    audio.musicEnabled = musicOn
+                                }
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             SecondaryGlassButton(
                                 text = "Vibe: ${if (hapticsOn) "On" else "Off"}",
                                 icon = Icons.Filled.Vibration,
@@ -558,11 +753,6 @@ fun MatchScreen(
                                     audio.hapticsEnabled = hapticsOn
                                 }
                             )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
                             SecondaryGlassButton(
                                 text = "Map: ${if (radarVisible) "On" else "Off"}",
                                 icon = Icons.Filled.Radar,
@@ -570,11 +760,26 @@ fun MatchScreen(
                                 modifier = Modifier.weight(1f),
                                 onClick = { radarVisible = !radarVisible }
                             )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             SecondaryGlassButton(
                                 text = "Controls",
-                                icon = Icons.Filled.HelpOutline,
+                                icon = Icons.AutoMirrored.Filled.HelpOutline,
                                 modifier = Modifier.weight(1f),
                                 onClick = { showHowToPlay = true }
+                            )
+                            SecondaryGlassButton(
+                                text = "Restart",
+                                icon = Icons.Filled.Refresh,
+                                contentColor = AccentAmber,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    showGameMenu = false
+                                    onRestartMatch()
+                                }
                             )
                         }
                         SecondaryGlassButton(
@@ -603,17 +808,17 @@ fun MatchScreen(
                 contentAlignment = Alignment.Center
             ) {
                 GlassPanel(
-                    modifier = Modifier.widthIn(max = 460.dp),
+                    modifier = Modifier.widthIn(max = 470.dp),
                     color = GlassSurfaceFrosted,
                     cornerRadius = 22.dp,
                     contentPadding = PaddingValues(18.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("How to Play", style = MaterialTheme.typography.headlineMedium, color = AccentMint)
-                        Text("1. Left stick moves your character with smooth momentum & physics. Drag anywhere on screen to orbit the 3rd-person camera.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                        Text("2. Tap JUMP to vault over crowds, RUN to sprint, and BLEND to act like a real shopper beside NPCs.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                        Text("3. Steal a display item, sketch a ridiculous knockoff inside a Fitting Room, swap it back, and escape through an Exit Gate.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                        Text("4. If caught by a Segway cop, crack the Security vent latch to break out and get a speed boost.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text("1. Left stick moves with smooth momentum. Drag anywhere on screen to orbit the 3rd-person camera.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text("2. Follow the glowing 3D beacon: Steal a display item, sketch a knockoff in a Fitting Room, swap it back, and escape through an Exit Gate.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text("3. Watch your Stamina bar while sprinting. Grab glowing corridor power-ups (Espresso Speed, Smoke Cloak, VIP Pass) to outplay cops!", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text("4. Tap BLEND to cool down cop suspicion in crowds, or as Mall Cop tap SIREN for a speed pulse that reveals nearby thieves.", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                         PrimaryPillButton(
                             text = "Got It",
                             modifier = Modifier.fillMaxWidth(),
@@ -685,7 +890,7 @@ private fun InspectionGlassCard(
 private fun GlassRadar(hud: MatchHudState) {
     Box(
         modifier = Modifier
-            .size(92.dp)
+            .size(96.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(GlassSurfaceFrosted)
             .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
@@ -695,16 +900,43 @@ private fun GlassRadar(hud: MatchHudState) {
             val cy = size.height / 2f
             val scale = (size.width / 2.15f) / (MallWorld.HALF_SIZE + 2f)
 
+            // Subtle mall interior walls & partitions
+            MallWorld.walls.forEach { w ->
+                if (w.maxX - w.minX > 40f || w.maxZ - w.minZ > 40f) return@forEach
+                val left = cx + w.minX * scale
+                val top = cy + w.minZ * scale
+                val rw = ((w.maxX - w.minX) * scale).coerceAtLeast(1.5f)
+                val rh = ((w.maxZ - w.minZ) * scale).coerceAtLeast(1.5f)
+                drawRect(
+                    color = Color.White.copy(alpha = if (w.isGlass) 0.14f else 0.22f),
+                    topLeft = Offset(left, top),
+                    size = Size(rw, rh)
+                )
+            }
+
+            val px = cx + hud.playerX * scale
+            val pz = cy + hud.playerZ * scale
+
+            // Noise radius centered accurately on the player!
             drawCircle(
-                color = AccentMint.copy(alpha = 0.16f),
+                color = AccentMint.copy(alpha = 0.18f),
                 radius = hud.noiseRadius * scale,
-                center = Offset(cx, cy)
+                center = Offset(px, pz)
             )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.12f),
-                radius = size.width * 0.34f,
-                style = Stroke(1.dp.toPx())
-            )
+
+            // Player camera facing cone
+            val coneLen = 14.dp.toPx()
+            val fx = -sin(hud.playerYaw)
+            val fz = -cos(hud.playerYaw)
+            val rx = cos(hud.playerYaw)
+            val rz = -sin(hud.playerYaw)
+            val conePath = Path().apply {
+                moveTo(px, pz)
+                lineTo(px + (fx * coneLen + rx * coneLen * 0.45f), pz + (fz * coneLen + rz * coneLen * 0.45f))
+                lineTo(px + (fx * coneLen - rx * coneLen * 0.45f), pz + (fz * coneLen - rz * coneLen * 0.45f))
+                close()
+            }
+            drawPath(conePath, color = AccentMint.copy(alpha = 0.24f))
 
             hud.radarBlips.forEach { blip ->
                 val bx = cx + blip.x * scale
@@ -715,16 +947,15 @@ private fun GlassRadar(hud: MatchHudState) {
                     "VAULT_EXPOSED" -> AccentRed to 4.4f
                     "FIT" -> AccentBlue to 3.4f
                     "EXIT" -> AccentMint to 4.4f
+                    "PICKUP" -> Color(0xFFFFE066) to 3.4f
                     "JAIL" -> AccentRed to 3.8f
                     "COP" -> AccentBlue to 4.5f
                     "BOT_THIEF" -> AccentAmber to 3.0f
-                    else -> Color.White.copy(alpha = 0.28f) to 1.6f
+                    else -> Color.White.copy(alpha = 0.26f) to 1.5f
                 }
                 drawCircle(color = col, radius = rad.dp.toPx() * 0.55f, center = Offset(bx, by))
             }
 
-            val px = cx + hud.playerX * scale
-            val pz = cy + hud.playerZ * scale
             drawCircle(color = AccentMint, radius = 3.8.dp.toPx(), center = Offset(px, pz))
             drawCircle(color = Color.White, radius = 3.8.dp.toPx(), center = Offset(px, pz), style = Stroke(1.2.dp.toPx()))
         }
@@ -813,6 +1044,6 @@ private fun GlassIconRoundButton(
             .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = contentDescription, tint = fg, modifier = Modifier.size(24.dp))
+        Icon(icon, contentDescription = contentDescription, tint = fg, modifier = Modifier.size(22.dp))
     }
 }
